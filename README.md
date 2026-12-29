@@ -1,6 +1,6 @@
 # kubernetes
 
-A Kubernetes cluster from a [BinX](https://binx-lang.org) program: reading and changing what is in it, following what happens, and controllers that keep it as it should be. What `client-go` and `controller-runtime` give to Go, and `kube` to Rust.
+A Kubernetes cluster from a [BinX](https://binx-lang.org) program: reading and changing what is in it, following what happens, and controllers that keep it as it should be.
 
 ```
 import kubernetes
