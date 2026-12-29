@@ -1,0 +1,149 @@
+/*
+  calls/form.bx: how a type is read and written, and reading a list with several cores.
+
+  The functions here work for every kind of resource: what depends on the type is in
+  the functions of its `Form`, which the mark `#[Resource]` makes (api.bx).
+*/
+
+import calls.kind.{Kind}
+import os
+import resources.meta_v1.{ObjectMeta}
+import texts.mend
+import texts.tidy
+
+type ListMeta {
+  // Where the next page starts, "" on the last one.
+  continue: String = ""
+  // How many there are after this page, when the cluster says so.
+  remainingItemCount: Int? = none
+  // The state of the cluster that this is: a watch can go on from here.
+  resourceVersion: String = ""
+}
+
+// One page of a list.
+type Listed[T] {
+  metadata: ListMeta = ListMeta()
+  items: List[T] = []
+}
+
+// One line of a watch.
+type Seen[T] {
+  type: String = ""
+  object: T
+}
+
+// How a type is read from JSON and written to it.
+type Form[T] {
+  read: fn(String) -> T!
+  read_list: fn(String) -> Listed[T]!
+  read_seen: fn(String) -> Seen[T]!
+  write: fn(T) -> String
+  meta: fn(T) -> ObjectMeta
+}
+
+fn read[T](form: Form[T], text: String, kind: Kind) -> T! {
+  kind.raw ? form.read(text) : mend.read(text, kind, form.read)
+}
+
+// The manifest of a value.
+fn write[T](form: Form[T], value: T, kind: Kind) -> String {
+  kind.raw ? form.write(value) : tidy.manifest(form.write(value), kind)
+}
+
+fn read_seen[T](form: Form[T], text: String, kind: Kind) -> Seen[T]! {
+  kind.raw ? form.read_seen(text) : mend.read(text, kind, form.read_seen)
+}
+
+// ================================================================ lists
+
+// Lists shorter than this are read by one core.
+let WORTH_IT = 400_000
+
+let ITEMS = "\"items\":["
+
+// Between two items, as a cluster writes them.
+let BETWEEN = "\},\{\"metadata\":\{"
+
+/*
+  Reads a page. A long one is cut between two items, and each part read by a process of
+  its own.
+
+  The cuts are guesses: what looks like the space between two items may be inside of
+  one. Then the two parts aren't JSON, no part fits, and the whole is read as one.
+*/
+fn read_list[T](form: Form[T], text: String, kind: Kind) -> Listed[T]! {
+  if kind.raw {
+    return form.read_list(text)
+  }
+  let cores = os.cores()
+  if text.len() >= WORTH_IT and cores > 1 {
+    match in_parts(form, text, kind, cores) {
+      some(list) -> return list
+      none -> {}
+    }
+  }
+  mend.read(text, kind, form.read_list)
+}
+
+private type Part[T] {
+  number: Int
+  // none when it didn't fit.
+  items: List[T]?
+}
+
+private fn in_parts[T](form: Form[T], text: String, kind: Kind, cores: Int) -> Listed[T]? {
+  let start = (text.find(ITEMS) ?? text.len()) + ITEMS.len()
+  let end = text.find_last("]\}") ?? 0
+  if end < start {
+    return none
+  }
+
+  // Where each part ends and the next one starts.
+  let wanted = cores < 2 * text.len() / WORTH_IT ? cores : 2 * text.len() / WORTH_IT
+  let size = (end - start) / wanted
+  var cuts = [start]
+  for i in 1..wanted {
+    let from = start + i * size
+    let last = cuts[cuts.len() - 1]
+    match text.find(BETWEEN, from > last ? from : last) {
+      some(at) -> if at + 2 < end {
+        cuts.push(at + 2)
+      }
+      none -> break
+    }
+  }
+  cuts.push(end + 1)
+
+  let done: Channel[Part[T]] = channel()
+  for i in 0..cuts.len() - 1 {
+    // Without the comma, or the end of the list.
+    spawn read_part(form, "\{{ITEMS}{text.slice(cuts[i], cuts[i + 1] - 1)}]\}", kind, i, done)
+  }
+  var parts: Map[Int, List[T]] = {}
+  for _ in 0..cuts.len() - 1 {
+    match done.receive() {
+      some(p) -> match p.items {
+        some(list) -> parts[p.number] = list
+        none -> return none
+      }
+      none -> return none
+    }
+  }
+
+  // What is around the items, with none of them.
+  var out: Listed[T] = mend.read(text.slice(0, start) + text.slice(end, text.len()), kind, form.read_list) catch _ {
+    return none
+  }
+  for i in 0..cuts.len() - 1 {
+    out.items.append(parts[i] ?? [])
+  }
+  out
+}
+
+private fn read_part[T](form: Form[T], text: String, kind: Kind, number: Int, done: Channel[Part[T]]) {
+  let got: List[T]? = match mend.read(text, kind, form.read_list) {
+    ok(list) -> list.items
+    err(_) -> none
+  }
+  done.send(Part(number, got))
+}

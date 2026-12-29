@@ -1,0 +1,60 @@
+/*
+  calls/listing.bx: whole lists, page after page.
+*/
+
+import calls.form.{Form, Listed}
+import calls.target.{Target}
+import cluster.answers
+
+// One page: at most `count`, from where another page said that it goes on.
+fn page[T](target: Target, shape: Form[T], count: Int, continue_: String) -> Listed[T]! {
+  form.read_list(shape, target.page_of(count, continue_), target.kind)
+}
+
+// Gives each page to `give`, until there's no other.
+fn pages[T](target: Target, shape: Form[T], give: fn(Listed[T]) -> !) -> ! {
+  var token = ""
+  while true {
+    let one = page(target, shape, target.page, token)
+    give(one)
+    let next = one.metadata.continue
+    if next == "" {
+      return
+    }
+    if next == token {
+      return Unavailable("the server gives the same page of {target.kind.resource} again and again")
+    }
+    token = next
+  }
+}
+
+/*
+  All of them. When a page has waited too long and the cluster has forgotten that state,
+  everything is asked for again, in one go.
+*/
+fn everything[T](target: Target, shape: Form[T]) -> Listed[T]! {
+  let got: Listed[T]! = joined(target, shape)
+  got catch e {
+    if answers.reason_of(e) == "Expired" and target.page > 0 {
+      return page(target, shape, 0, "")
+    }
+    return e
+  }
+}
+
+private fn joined[T](target: Target, shape: Form[T]) -> Listed[T]! {
+  var out = page(target, shape, target.page, "")
+  while out.metadata.continue != "" {
+    let token = out.metadata.continue
+    let more = page(target, shape, target.page, token)
+    if more.metadata.continue == token {
+      return Unavailable("the server gives the same page of {target.kind.resource} again and again")
+    }
+    out.metadata.continue = more.metadata.continue
+    out.items.append(more.items)
+    if out.items.len() > target.most {
+      return Invalid("there are more than {target.most} {target.kind.resource}: raise the limit with at_most, or take them page by page")
+    }
+  }
+  out
+}

@@ -1,0 +1,165 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import calls.api.{Api, Resource}
+import cluster.cluster.{Cluster}
+import resources.choices
+import resources.meta_v1
+import time
+
+type ContainerResourceMetricSource {
+  container: String = ""
+  name: String = ""
+  target: MetricTarget = MetricTarget()
+}
+
+type ContainerResourceMetricStatus {
+  container: String? = none
+  current: MetricValueStatus? = none
+  name: String? = none
+}
+
+type CrossVersionObjectReference {
+  apiVersion: String? = none
+  kind: String = ""
+  name: String = ""
+}
+
+type ExternalMetricSource {
+  metric: MetricIdentifier = MetricIdentifier()
+  target: MetricTarget = MetricTarget()
+}
+
+type ExternalMetricStatus {
+  current: MetricValueStatus? = none
+  metric: MetricIdentifier? = none
+}
+
+type HPAScalingPolicy {
+  periodSeconds: Int = 0
+  type: choices.ScalingPolicyType? = none
+  value: Int = 0
+}
+
+type HPAScalingRules {
+  policies: List[HPAScalingPolicy] = []
+  selectPolicy: choices.ScalingSelect? = none
+  stabilizationWindowSeconds: Int? = none
+  tolerance: String? = none
+}
+
+#[Resource(group: "autoscaling", version: "v2", resource: "horizontalpodautoscalers")]
+type HorizontalPodAutoscaler {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: HorizontalPodAutoscalerSpec = HorizontalPodAutoscalerSpec()
+  status: HorizontalPodAutoscalerStatus = HorizontalPodAutoscalerStatus()
+}
+
+type HorizontalPodAutoscalerBehavior {
+  scaleDown: HPAScalingRules? = none
+  scaleUp: HPAScalingRules? = none
+}
+
+type HorizontalPodAutoscalerCondition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  observedGeneration: Int? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String? = none
+}
+
+type HorizontalPodAutoscalerSpec {
+  behavior: HorizontalPodAutoscalerBehavior? = none
+  maxReplicas: Int = 0
+  metrics: List[MetricSpec] = []
+  minReplicas: Int? = none
+  scaleTargetRef: CrossVersionObjectReference = CrossVersionObjectReference()
+}
+
+type HorizontalPodAutoscalerStatus {
+  conditions: List[HorizontalPodAutoscalerCondition] = []
+  currentMetrics: List[MetricStatus] = []
+  currentReplicas: Int? = none
+  desiredReplicas: Int? = none
+  lastScaleTime: time.Time? = none
+  observedGeneration: Int? = none
+}
+
+type MetricIdentifier {
+  name: String = ""
+  selector: meta_v1.LabelSelector? = none
+}
+
+type MetricSpec {
+  containerResource: ContainerResourceMetricSource? = none
+  external: ExternalMetricSource? = none
+  object: ObjectMetricSource? = none
+  pods: PodsMetricSource? = none
+  resource: ResourceMetricSource? = none
+  type: choices.MetricSource? = none
+}
+
+type MetricStatus {
+  containerResource: ContainerResourceMetricStatus? = none
+  external: ExternalMetricStatus? = none
+  object: ObjectMetricStatus? = none
+  pods: PodsMetricStatus? = none
+  resource: ResourceMetricStatus? = none
+  type: choices.MetricSource? = none
+}
+
+type MetricTarget {
+  averageUtilization: Int? = none
+  averageValue: String? = none
+  type: choices.MetricTargetType? = none
+  value: String? = none
+}
+
+type MetricValueStatus {
+  averageUtilization: Int? = none
+  averageValue: String? = none
+  value: String? = none
+}
+
+type ObjectMetricSource {
+  describedObject: CrossVersionObjectReference = CrossVersionObjectReference()
+  metric: MetricIdentifier = MetricIdentifier()
+  target: MetricTarget = MetricTarget()
+}
+
+type ObjectMetricStatus {
+  current: MetricValueStatus? = none
+  describedObject: CrossVersionObjectReference? = none
+  metric: MetricIdentifier? = none
+}
+
+type PodsMetricSource {
+  metric: MetricIdentifier = MetricIdentifier()
+  target: MetricTarget = MetricTarget()
+}
+
+type PodsMetricStatus {
+  current: MetricValueStatus? = none
+  metric: MetricIdentifier? = none
+}
+
+type ResourceMetricSource {
+  name: String = ""
+  target: MetricTarget = MetricTarget()
+}
+
+type ResourceMetricStatus {
+  current: MetricValueStatus? = none
+  name: String? = none
+}
+
+extend Cluster {
+  fn horizontal_pod_autoscalers(self) -> Api[HorizontalPodAutoscaler] {
+    HorizontalPodAutoscaler.on(self)
+  }
+}

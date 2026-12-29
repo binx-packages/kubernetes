@@ -1,0 +1,233 @@
+/*
+  webhooks/definitions.bx: telling a cluster about a kind of your own
+  (`CustomResourceDefinition`), with a schema made from your types.
+*/
+
+import calls.api.{Api}
+import calls.kind.{Kind}
+import calls.values
+import cluster.cluster.{Cluster}
+import jsonvalue
+
+// ================================================================ schemas
+
+// The schema of a type: what the cluster checks a resource against.
+type Schema {
+  value: jsonvalue.Value
+
+  // The same, where the field `name` is described by the schema of its own type.
+  fn with_part(self, name: String, part: Schema) -> Schema {
+    self.set(name, part.value)
+  }
+
+  // The same, where the field `name` is a list of things with this schema.
+  fn with_list(self, name: String, item: Schema) -> Schema {
+    self.set(name, jsonvalue.object().string("type", "array").value("items", item.value).done())
+  }
+
+  private fn set(self, name: String, value: jsonvalue.Value) -> Schema {
+    let all = self.value.get("properties") ?? jsonvalue.empty_object()
+    Schema(self.value.with("properties", all.with(name, value)))
+  }
+}
+
+/*
+  Gives a type the function `schema()`:
+
+    #[kubernetes.Described]
+    type EspressoSpec \{
+      #[kubernetes.Rule(description: "How many shots", minimum: 1, maximum: 4)]
+      shots: Int = 1
+    \}
+
+  Texts, numbers, Bools, moments, and lists and Maps of them say what they are. A field
+  of another type of yours is said with `with_part` or `with_list`; until then the
+  cluster takes anything there.
+*/
+#[Mark]
+type Described {
+  description: String = ""
+}
+
+// What a field may hold, for `schema()`.
+#[Mark]
+type Rule {
+  description: String = ""
+  // The texts that it may be.
+  choices: List[String] = []
+  minimum: Int? = none
+  maximum: Int? = none
+  longest: Int? = none
+  // An expression that the whole text matches.
+  pattern: String = ""
+  required: Bool = false
+}
+
+extend #[Described] {
+  fn schema() -> Schema {
+    var all = jsonvalue.empty_object()
+    var needed: List[jsonvalue.Value] = []
+    for f in Self.fields {
+      var one = of_type(f.type)
+      if f.has(Rule) {
+        one = ruled(one, f.get(Rule).description, f.get(Rule).choices, f.get(Rule).pattern)
+        one = numbered(one, "minimum", f.get(Rule).minimum)
+        one = numbered(one, "maximum", f.get(Rule).maximum)
+        one = numbered(one, "maxLength", f.get(Rule).longest)
+        if f.get(Rule).required {
+          needed.push(jsonvalue.string(f.name))
+        }
+      }
+      all = all.with(f.name, one)
+    }
+    var out = ruled(jsonvalue.object().string("type", "object").done(), Self.description, [], "")
+    if needed.len() > 0 {
+      out = out.with("required", jsonvalue.array(needed))
+    }
+    Schema(out.with("properties", all))
+  }
+}
+
+private fn of_type(name: String) -> jsonvalue.Value {
+  let plain = name.ends_with("?") ? name.slice(0, name.len() - 1) : name
+  if plain.starts_with("List[") {
+    return jsonvalue.object().string("type", "array").value("items", of_type(plain.slice(5, plain.len() - 1))).done()
+  }
+  if plain.starts_with("Map[String, ") {
+    return jsonvalue.object().string("type", "object").value("additionalProperties", of_type(plain.slice(12, plain.len() - 1))).done()
+  }
+  let o = jsonvalue.object()
+  match plain {
+    "String" -> o.string("type", "string").done()
+    "Int" -> o.string("type", "integer").string("format", "int64").done()
+    "Float", "Decimal" -> o.string("type", "number").done()
+    "Bool" -> o.string("type", "boolean").done()
+    "time.Time" -> o.string("type", "string").string("format", "date-time").done()
+    _ -> o.bool("x-kubernetes-preserve-unknown-fields", true).done()
+  }
+}
+
+private fn ruled(v: jsonvalue.Value, description: String, choices: List[String], pattern: String) -> jsonvalue.Value {
+  var out = v
+  if choices.len() > 0 {
+    out = jsonvalue.object().string("type", "string").value("enum", jsonvalue.strings(choices)).done()
+  }
+  if description != "" {
+    out = out.with("description", jsonvalue.string(description))
+  }
+  if pattern != "" {
+    out = out.with("pattern", jsonvalue.string(pattern))
+  }
+  out
+}
+
+private fn numbered(v: jsonvalue.Value, name: String, n: Int?) -> jsonvalue.Value {
+  match n {
+    some(x) -> v.with(name, jsonvalue.int(x))
+    none -> v
+  }
+}
+
+// ================================================================ definitions
+
+// A column that `kubectl get` shows.
+type Column {
+  name: String
+  // ".spec.shots".
+  path: String
+  // "string", "integer", "number", "boolean" or "date".
+  type: ColumnType = "string"
+}
+
+enum ColumnType {
+  ColumnString = "string"
+  ColumnInteger = "integer"
+  ColumnNumber = "number"
+  ColumnBoolean = "boolean"
+  ColumnDate = "date"
+}
+
+// What a cluster is told about a kind. Everything but the schema of `spec` has a
+// default.
+type Definition {
+  spec: Schema
+  // With a status, only `status()` changes it.
+  status: Schema? = none
+  // Other names for `kubectl get`: "esp".
+  short_names: List[String] = []
+  categories: List[String] = []
+  columns: List[Column] = []
+  // Where the number of copies is, as ".spec.copies" and ".status.copies": for `scale`.
+  copies_wanted: String = ""
+  copies_there: String = ""
+}
+
+// The manifest of a definition, for a file or for `define`.
+fn manifest(kind: Kind, d: Definition) -> jsonvalue.Value {
+  var properties = jsonvalue.object().value("spec", d.spec.value)
+  var parts = jsonvalue.object()
+  match d.status {
+    some(s) -> {
+      properties = properties.value("status", s.value)
+      parts = parts.value("status", jsonvalue.empty_object())
+    }
+    none -> {}
+  }
+  if d.copies_wanted != "" {
+    parts = parts.value("scale", jsonvalue.object().string("specReplicasPath", d.copies_wanted).string("statusReplicasPath", d.copies_there).done())
+  }
+  let schema = jsonvalue.object().string("type", "object").value("properties", properties.done()).done()
+  var version = (
+    jsonvalue.object()
+    .string("name", kind.version)
+    .bool("served", true)
+    .bool("storage", true)
+    .value("schema", jsonvalue.object().value("openAPIV3Schema", schema).done())
+    .value("subresources", parts.done())
+  )
+  if d.columns.len() > 0 {
+    var columns: List[jsonvalue.Value] = []
+    for c in d.columns {
+      columns.push(jsonvalue.object().string("name", c.name).string("type", c.type.text()).string("jsonPath", c.path).done())
+    }
+    version = version.value("additionalPrinterColumns", jsonvalue.array(columns))
+  }
+  var names = jsonvalue.object().string("kind", kind.kind).string("listKind", "{kind.kind}List").string("plural", kind.resource).string("singular", kind.kind.lower())
+  if d.short_names.len() > 0 {
+    names = names.value("shortNames", jsonvalue.strings(d.short_names))
+  }
+  if d.categories.len() > 0 {
+    names = names.value("categories", jsonvalue.strings(d.categories))
+  }
+  let spec = jsonvalue.object().string("group", kind.group).string("scope", kind.namespaced ? "Namespaced" : "Cluster").value("names", names.done()).value("versions", jsonvalue.array([version.done()])).done()
+  let meta = jsonvalue.object().string("name", "{kind.resource}.{kind.group}").done()
+  jsonvalue.object().string("apiVersion", "apiextensions.k8s.io/v1").string("kind", "CustomResourceDefinition").value("metadata", meta).value("spec", spec).done()
+}
+
+private fn definitions(c: Cluster) -> Api[jsonvalue.Value] {
+  c.values(Kind("apiextensions.k8s.io", "v1", "CustomResourceDefinition", "customresourcedefinitions", false))
+}
+
+/*
+  Tells the cluster about a kind, and waits at most `ms` until it's there to be used:
+
+    cluster.define(Espresso.on(cluster).target.kind, kubernetes.Definition(EspressoSpec.schema()), 30_000)
+*/
+extend Cluster {
+  fn define(self, kind: Kind, d: Definition, ms: Int) -> ! {
+    let api = definitions(self).force()
+    let _ = api.apply(manifest(kind, d))
+    let _ = api.wait_for("{kind.resource}.{kind.group}", ms, is_established)
+  }
+}
+
+private fn is_established(v: jsonvalue.Value) -> Bool {
+  for c in (v.path("status.conditions") ?? jsonvalue.Null).items() {
+    let type_ = (c.get("type") ?? jsonvalue.Null).as_string() ?? ""
+    let status = (c.get("status") ?? jsonvalue.Null).as_string() ?? ""
+    if type_ == "Established" and status == "True" {
+      return true
+    }
+  }
+  false
+}

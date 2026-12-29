@@ -1,0 +1,293 @@
+/*
+  watching/stream.bx: following what happens to resources, whatever happens to the
+  connection.
+
+  A watch starts from a state of the cluster that a list gave. The connection ends every
+  few minutes, on purpose or not, and another one goes on from the last state that was
+  seen. When the cluster has forgotten that state (410 Gone), everything is listed again.
+*/
+
+import calls.form.{Form, Listed}
+import calls.kind.{Kind}
+import calls.listing
+import calls.target.{Target}
+import cluster.answers
+import cluster.cluster.{Ask}
+import json
+import process
+import retry
+import time
+
+// ================================================================ what a program hears
+
+enum Change[T] {
+  // All there is: at first, and after a gap. What isn't in it any more is gone.
+  Everything(items: List[T])
+  // One that's new, or that changed.
+  Applied(item: T)
+  // One that's gone, as it was at the end.
+  Deleted(item: T)
+  // The cluster can't be reached, or refuses. The watch goes on trying by itself.
+  Trouble(error: Error)
+}
+
+// How a watch goes. Everything has a default.
+type Watching {
+  // Start after this state (a `resourceVersion`) instead of with a list.
+  from: String = ""
+  // How long one connection is used: the cluster ends it, and another one goes on.
+  seconds: Int = 290
+  // How long the cluster may say nothing beyond that, before the connection counts as
+  // lost.
+  patience_ms: Int = 15_000
+  // The pauses after something went wrong: the first, and the longest. By chance,
+  // half of it to all of it is waited.
+  first_pause_ms: Int = 800
+  longest_pause_ms: Int = 30_000
+  // How many changes may wait for the program. Then the cluster waits.
+  room: Int = 1_000
+  // The largest change, in bytes.
+  max_change: Int = 33_554_432
+}
+
+// ================================================================ lines
+
+// What is known between two pieces of an answer.
+private type State {
+  // The start of a line whose end hasn't come.
+  rest: Bytes
+  version: String
+  // Why it's over.
+  over: Error?
+  // Whether it's the program that ended it.
+  theirs: Bool = false
+  heard: Int = 0
+}
+
+// How one connection ended.
+type End {
+  // The last state that was seen.
+  version: String
+  error: Error? = none
+  // The program's own failure, not the cluster's.
+  theirs: Bool = false
+  // How many changes came.
+  heard: Int = 0
+}
+
+private type JustType {
+  type: String = ""
+}
+
+private type JustVersion {
+  resourceVersion: String = ""
+}
+
+private type JustMeta {
+  metadata: JustVersion = JustVersion()
+}
+
+private type Bookmark {
+  object: JustMeta = JustMeta()
+}
+
+// One connection, from its start to its end.
+private fn once[T](target: Target, shape: Form[T], version: String, how: Watching, give: fn(Change[T]) -> !) -> End {
+  // A closure can't change what it knows: the state waits in a channel meanwhile.
+  let kept: Channel[State] = channel(1)
+  kept.send(State("".to_bytes(), version, none))
+  let take = fn(piece: Bytes) -> ! {
+    let before = kept.receive() ?? State("".to_bytes(), version, none)
+    let after = heard(before, piece, target.kind, shape, how, give)
+    kept.send(after)
+    match after.over {
+      some(e) -> return e
+      none -> {}
+    }
+  }
+
+  let path = target.watch_path() catch e {
+    return End(version, e)
+  }
+  var q = target.selection()
+  q["watch"] = "1"
+  q["allowWatchBookmarks"] = "true"
+  q["resourceVersion"] = version
+  q["timeoutSeconds"] = "{how.seconds}"
+  let ask = Ask(path: path, query: q, accept: target.accept(false), what: target.what("watch", ""), give: take, quiet_ms: how.seconds * 1_000 + how.patience_ms)
+  let failed: Error? = match target.cluster.ask(ask) {
+    ok(_) -> none
+    err(e) -> e
+  }
+  ended(kept.receive() ?? State("".to_bytes(), version, none), failed)
+}
+
+private fn ended(s: State, failed: Error?) -> End {
+  End(s.version, match s.over {
+    some(e) -> e
+    none -> failed
+  }, s.theirs, s.heard)
+}
+
+// The state after one more piece, with its whole lines given.
+private fn heard[T](before: State, piece: Bytes, kind: Kind, shape: Form[T], how: Watching, give: fn(Change[T]) -> !) -> State {
+  var s = before
+  let data = s.rest.len() == 0 ? piece : s.rest + piece
+  let line_end = "\n".to_bytes()
+  var from = 0
+  var end = data.find(line_end) ?? -1
+  while end >= 0 {
+    if end > from {
+      s = one_line(s, data.slice(from, end).to_string_lossy(), kind, shape, give)
+      match s.over {
+        some(_) -> return s
+        none -> {}
+      }
+    }
+    from = end + 1
+    end = data.find(line_end, from) ?? -1
+  }
+  s.rest = data.slice(from, data.len())
+  if s.rest.len() > how.max_change {
+    s.over = Invalid("a change is larger than the {how.max_change} bytes allowed (max_change)")
+  }
+  s
+}
+
+private fn one_line[T](before: State, line: String, kind: Kind, shape: Form[T], give: fn(Change[T]) -> !) -> State {
+  var s = before
+  match type_of(line) {
+    "ADDED", "MODIFIED", "DELETED" -> {}
+    "BOOKMARK" -> {
+      // Nothing happened, up to this state.
+      let mark: Bookmark = json.decode(line) ?? Bookmark()
+      s.version = mark.object.metadata.resourceVersion ?: s.version
+      return s
+    }
+    "ERROR" -> {
+      s.over = answers.failure_in_event(line, "the watch ended")
+      return s
+    }
+    // A kind of news that this version doesn't know.
+    _ -> return s
+  }
+  let seen = form.read_seen(shape, line, kind) catch e {
+    s.over = e
+    return s
+  }
+  s.version = shape.meta(seen.object).resourceVersion ?: s.version
+  s.heard += 1
+  let change: Change[T] = seen.type == "DELETED" ? Deleted(seen.object) : Applied(seen.object)
+  give(change) catch e {
+    s.over = e
+    s.theirs = true
+    return s
+  }
+  s
+}
+
+// The type of a line: its first word, as a cluster writes it.
+private fn type_of(line: String) -> String {
+  let start = "\{\"type\":\""
+  if line.starts_with(start) {
+    return line.slice(start.len(), line.find("\"", start.len()) ?? start.len())
+  }
+  let any: JustType = json.decode(line) ?? JustType()
+  any.type
+}
+
+// ================================================================ for ever
+
+/*
+  Follows the resources until `give` fails, and fails with that. Whatever goes wrong
+  with the cluster is told as `Trouble`, and tried again.
+*/
+fn follow[T](target: Target, shape: Form[T], how: Watching, give: fn(Change[T]) -> !) -> ! {
+  let pauses = retry.exponential(how.first_pause_ms).forever().longest(how.longest_pause_ms).on_any()
+  var course = pauses.start()
+  var version = how.from
+  while true {
+    if version == "" {
+      let all: Listed[T]! = listing.everything(target, shape)
+      match all {
+        ok(list) -> {
+          version = list.metadata.resourceVersion
+          give(Everything(list.items))
+        }
+        err(e) -> {
+          give(Trouble(e))
+          course = course.again(e)
+          continue
+        }
+      }
+    }
+
+    let since = time.now_ms()
+    let end = once(target, shape, version, how, give)
+    version = end.version
+    match end.error {
+      some(e) -> {
+        if end.theirs {
+          return e
+        }
+
+        // That state is forgotten: everything again. It says nothing went wrong.
+        let forgotten = is_gone(e)
+        if forgotten {
+          version = ""
+        } else {
+          give(Trouble(e))
+        }
+        course = (end.heard > 0 ? pauses.start() : course).again(e)
+      }
+      none -> {
+        // A connection that ends at once, again and again, mustn't be asked for in a
+        // hurry.
+        if end.heard > 0 or time.now_ms() - since >= how.first_pause_ms {
+          course = pauses.start()
+        } else {
+          course = course.again(Unavailable("the watch ended at once"))
+        }
+      }
+    }
+  }
+}
+
+// ================================================================ in a channel
+
+type Watch[T] {
+  changes: Channel[Change[T]]
+  private worker: Process
+  private guard: Process
+
+  fn stop(self) {
+    self.guard.stop()
+    self.worker.stop()
+    self.changes.close()
+  }
+}
+
+fn start[T](target: Target, shape: Form[T], how: Watching) -> Watch[T] {
+  let changes: Channel[Change[T]] = channel(how.room)
+  let worker = spawn into(target, shape, how, changes)
+  let guard = spawn ends_with(process.current(), worker)
+  Watch(changes, worker, guard)
+}
+
+private fn into[T](target: Target, shape: Form[T], how: Watching, changes: Channel[Change[T]]) {
+  let _ = follow(target, shape, how, fn(c: Change[T]) -> ! {
+    changes.send(c)
+  })
+}
+
+// Stops `p` when `owner` has ended, however it did.
+fn ends_with(owner: Process, p: Process) {
+  let _ = owner.wait()
+  p.stop()
+}
+
+fn is_gone(e: Error) -> Bool {
+  let status = e.fields["status"] ?? ""
+  let reason = e.fields["reason"] ?? ""
+  status == "410" or reason == "Expired" or reason == "Gone"
+}

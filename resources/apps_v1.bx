@@ -1,0 +1,228 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import calls.api.{Api, Resource}
+import cluster.cluster.{Cluster}
+import resources.choices
+import resources.core_v1
+import resources.meta_v1
+import resources.scheduling_v1
+import time
+
+#[Resource(group: "apps", version: "v1", resource: "daemonsets", numbers: ["grpc.port", "httpGet.port", "rollingUpdate.maxSurge", "rollingUpdate.maxUnavailable", "tcpSocket.port"])]
+type DaemonSet {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: DaemonSetSpec = DaemonSetSpec()
+  status: DaemonSetStatus = DaemonSetStatus()
+}
+
+type DaemonSetCondition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String? = none
+}
+
+type DaemonSetSpec {
+  minReadySeconds: Int? = none
+  revisionHistoryLimit: Int? = none
+  selector: meta_v1.LabelSelector = meta_v1.LabelSelector()
+  template: core_v1.PodTemplateSpec = core_v1.PodTemplateSpec()
+  updateStrategy: DaemonSetUpdateStrategy? = none
+}
+
+type DaemonSetStatus {
+  collisionCount: Int? = none
+  conditions: List[DaemonSetCondition] = []
+  currentNumberScheduled: Int = 0
+  desiredNumberScheduled: Int = 0
+  numberAvailable: Int? = none
+  numberMisscheduled: Int = 0
+  numberReady: Int = 0
+  numberUnavailable: Int? = none
+  observedGeneration: Int? = none
+  updatedNumberScheduled: Int? = none
+}
+
+type DaemonSetUpdateStrategy {
+  rollingUpdate: RollingUpdateDaemonSet? = none
+  type: choices.UpdateStrategyType? = none
+}
+
+#[Resource(group: "apps", version: "v1", resource: "deployments", numbers: ["grpc.port", "httpGet.port", "rollingUpdate.maxSurge", "rollingUpdate.maxUnavailable", "tcpSocket.port"])]
+type Deployment {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: DeploymentSpec = DeploymentSpec()
+  status: DeploymentStatus = DeploymentStatus()
+}
+
+type DeploymentCondition {
+  lastTransitionTime: time.Time? = none
+  lastUpdateTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String? = none
+}
+
+type DeploymentSchedulingConfiguration {
+  disruptionMode: scheduling_v1.WorkloadPodGroupDisruptionMode? = none
+  resourceClaims: List[scheduling_v1.WorkloadPodGroupResourceClaim] = []
+  schedulingConstraints: scheduling_v1.WorkloadPodGroupSchedulingConstraints? = none
+  schedulingPolicy: scheduling_v1.WorkloadPodGroupSchedulingPolicy? = none
+}
+
+type DeploymentSpec {
+  minReadySeconds: Int? = none
+  paused: Bool? = none
+  progressDeadlineSeconds: Int? = none
+  replicas: Int? = none
+  revisionHistoryLimit: Int? = none
+  scheduling: DeploymentSchedulingConfiguration? = none
+  selector: meta_v1.LabelSelector = meta_v1.LabelSelector()
+  strategy: DeploymentStrategy? = none
+  template: core_v1.PodTemplateSpec = core_v1.PodTemplateSpec()
+}
+
+type DeploymentStatus {
+  availableReplicas: Int? = none
+  collisionCount: Int? = none
+  conditions: List[DeploymentCondition] = []
+  observedGeneration: Int? = none
+  readyReplicas: Int? = none
+  replicas: Int? = none
+  terminatingReplicas: Int? = none
+  unavailableReplicas: Int? = none
+  updatedReplicas: Int? = none
+}
+
+type DeploymentStrategy {
+  rollingUpdate: RollingUpdateDeployment? = none
+  type: choices.DeploymentStrategyType? = none
+}
+
+#[Resource(group: "apps", version: "v1", resource: "replicasets", numbers: ["grpc.port", "httpGet.port", "tcpSocket.port"])]
+type ReplicaSet {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: ReplicaSetSpec = ReplicaSetSpec()
+  status: ReplicaSetStatus = ReplicaSetStatus()
+}
+
+type ReplicaSetCondition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String? = none
+}
+
+type ReplicaSetSpec {
+  minReadySeconds: Int? = none
+  replicas: Int? = none
+  selector: meta_v1.LabelSelector = meta_v1.LabelSelector()
+  template: core_v1.PodTemplateSpec? = none
+}
+
+type ReplicaSetStatus {
+  availableReplicas: Int? = none
+  conditions: List[ReplicaSetCondition] = []
+  fullyLabeledReplicas: Int? = none
+  observedGeneration: Int? = none
+  readyReplicas: Int? = none
+  replicas: Int = 0
+  terminatingReplicas: Int? = none
+}
+
+type RollingUpdateDaemonSet {
+  maxSurge: String? = none
+  maxUnavailable: String? = none
+}
+
+type RollingUpdateDeployment {
+  maxSurge: String? = none
+  maxUnavailable: String? = none
+}
+
+type RollingUpdateStatefulSetStrategy {
+  maxUnavailable: String? = none
+  partition: Int? = none
+}
+
+#[Resource(group: "apps", version: "v1", resource: "statefulsets", numbers: ["grpc.port", "httpGet.port", "rollingUpdate.maxUnavailable", "tcpSocket.port"])]
+type StatefulSet {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: StatefulSetSpec = StatefulSetSpec()
+  status: StatefulSetStatus = StatefulSetStatus()
+}
+
+type StatefulSetCondition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String? = none
+}
+
+type StatefulSetOrdinals {
+  start: Int? = none
+}
+
+type StatefulSetPersistentVolumeClaimRetentionPolicy {
+  whenDeleted: choices.ClaimRetention? = none
+  whenScaled: choices.ClaimRetention? = none
+}
+
+type StatefulSetSpec {
+  minReadySeconds: Int? = none
+  ordinals: StatefulSetOrdinals? = none
+  persistentVolumeClaimRetentionPolicy: StatefulSetPersistentVolumeClaimRetentionPolicy? = none
+  podManagementPolicy: choices.PodManagement? = none
+  replicas: Int? = none
+  revisionHistoryLimit: Int? = none
+  selector: meta_v1.LabelSelector = meta_v1.LabelSelector()
+  serviceName: String? = none
+  template: core_v1.PodTemplateSpec = core_v1.PodTemplateSpec()
+  updateStrategy: StatefulSetUpdateStrategy? = none
+  volumeClaimTemplates: List[core_v1.PersistentVolumeClaim] = []
+}
+
+type StatefulSetStatus {
+  availableReplicas: Int? = none
+  collisionCount: Int? = none
+  conditions: List[StatefulSetCondition] = []
+  currentReplicas: Int? = none
+  currentRevision: String? = none
+  observedGeneration: Int? = none
+  readyReplicas: Int? = none
+  replicas: Int = 0
+  updateRevision: String? = none
+  updatedReplicas: Int? = none
+}
+
+type StatefulSetUpdateStrategy {
+  rollingUpdate: RollingUpdateStatefulSetStrategy? = none
+  type: choices.UpdateStrategyType? = none
+}
+
+extend Cluster {
+  fn daemon_sets(self) -> Api[DaemonSet] {
+    DaemonSet.on(self)
+  }
+
+  fn deployments(self) -> Api[Deployment] {
+    Deployment.on(self)
+  }
+
+  fn replica_sets(self) -> Api[ReplicaSet] {
+    ReplicaSet.on(self)
+  }
+
+  fn stateful_sets(self) -> Api[StatefulSet] {
+    StatefulSet.on(self)
+  }
+}

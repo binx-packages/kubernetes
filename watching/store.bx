@@ -1,0 +1,282 @@
+/*
+  watching/store.bx: a copy of the resources in the program's memory, kept up to date by
+  a watch. Reading from it asks the cluster nothing.
+*/
+
+import calls.form.{Form}
+import calls.target.{Target}
+import process
+import resources.meta_v1.{ObjectMeta}
+import shared
+import time
+import watching.stream.{Change, Watching}
+
+// What happened to one resource, with how it was before.
+enum News[T] {
+  Added(item: T)
+  Updated(before: T, item: T)
+  Removed(item: T)
+}
+
+// How a store is kept. Everything has a default.
+type Keeping[T] {
+  // Other ways to find resources, by a name you give: \{"node": fn(p) => [p.spec.nodeName]\}.
+  indexes: Map[String, fn(T) -> List[String]] = {}
+  // Called for each piece of news, in order, by the process that keeps the store: keep
+  // it short.
+  on_news: (fn(News[T]))? = none
+  // Called when the cluster can't be reached, or refuses. The store goes on trying.
+  on_trouble: (fn(Error))? = none
+  // How long the first list may take.
+  start_ms: Int = 60_000
+  watching: Watching = Watching()
+}
+
+// The name of a resource with its namespace: "montreal/web", or "node-1".
+fn key_of(meta: ObjectMeta) -> String {
+  meta.namespace == "" ? meta.name : "{meta.namespace}/{meta.name}"
+}
+
+type Store[T] {
+  private items: shared.Table[String, T]
+  private index: shared.Table[String, List[String]]
+  // When the last thing was heard from the cluster, in milliseconds.
+  private heard: shared.Number
+  private namespace: String
+  private keeper: Process
+  private guard: Process
+
+  // One of them, by its name; in the namespace the store was made for.
+  fn get(self, name: String) -> T? {
+    self.items.get(self.namespace == "" ? name : "{self.namespace}/{name}")
+  }
+
+  fn get_in(self, namespace: String, name: String) -> T? {
+    self.items.get("{namespace}/{name}")
+  }
+
+  // By "namespace/name", or the name alone for what has no namespace.
+  fn get_key(self, key: String) -> T? {
+    self.items.get(key)
+  }
+
+  // All of them, in the order of their keys.
+  fn list(self) -> List[T] {
+    self.those(self.keys())
+  }
+
+  fn keys(self) -> List[String] {
+    var keys = self.items.keys()
+    keys.sort()
+    keys
+  }
+
+  fn len(self) -> Int {
+    self.items.len()
+  }
+
+  // Those for which the index `name` gave `value`.
+  fn by(self, name: String, value: String) -> List[T] {
+    var keys = self.index.get("{name}\0{value}") ?? []
+    keys.sort()
+    self.those(keys)
+  }
+
+  // Those that `wanted` says yes to.
+  fn matching(self, wanted: fn(T) -> Bool) -> List[T] {
+    var out: List[T] = []
+    for one in self.list() {
+      if wanted(one) {
+        out.push(one)
+      }
+    }
+    out
+  }
+
+  private fn those(self, keys: List[String]) -> List[T] {
+    var out: List[T] = []
+    for key in keys {
+      // It may have left since.
+      match self.items.get(key) {
+        some(v) -> out.push(v)
+        none -> {}
+      }
+    }
+    out
+  }
+
+  // How long ago the cluster was heard, in milliseconds.
+  fn age_ms(self) -> Int {
+    time.now_ms() - self.heard.get()
+  }
+
+  // Ends the watch. What is in the store stays, and gets old.
+  fn stop(self) {
+    self.guard.stop()
+    self.keeper.stop()
+  }
+}
+
+// ================================================================ keeping one
+
+/*
+  A store with everything in it already. It fails when the first list does, and lives
+  as long as the process that asked for it.
+*/
+fn start[T](target: Target, shape: Form[T], how: Keeping[T]) -> Store[T]! {
+  let items: shared.Table[String, T] = shared.table()
+  let index: shared.Table[String, List[String]] = shared.table()
+  let heard = shared.number(0)
+  let ready: Channel[!] = channel(1)
+  let keeper = spawn keep(target, shape, how, Work(items, index, heard, shape, how), ready)
+  let guard = spawn stream.ends_with(process.current(), keeper)
+  let first: ! = match ready.receive_within(how.start_ms) {
+    Message(said) -> said
+    _ -> Unavailable("the first list of {target.kind.resource} took longer than {how.start_ms} ms")
+  }
+  let store = Store(items, index, heard, target.place(), keeper, guard)
+  first catch e {
+    store.stop()
+    return e
+  }
+  store
+}
+
+private type Work[T] {
+  items: shared.Table[String, T]
+  index: shared.Table[String, List[String]]
+  heard: shared.Number
+  shape: Form[T]
+  how: Keeping[T]
+
+  fn take(self, change: Change[T]) {
+    match change {
+      Everything(items) -> self.replace(items)
+      Applied(item) -> self.put(item)
+      Deleted(item) -> self.remove(key_of(self.shape.meta(item)), item)
+      Trouble(_) -> return
+    }
+    let _ = self.heard.set(time.now_ms())
+  }
+
+  private fn replace(self, items: List[T]) {
+    var there: Map[String, Bool] = {}
+    for item in items {
+      there[key_of(self.shape.meta(item))] = true
+      self.put(item)
+    }
+    for key in self.items.keys() {
+      if not there.has(key) {
+        match self.items.get(key) {
+          some(old) -> self.remove(key, old)
+          none -> {}
+        }
+      }
+    }
+  }
+
+  private fn put(self, item: T) {
+    let meta = self.shape.meta(item)
+    let key = key_of(meta)
+    match self.items.get(key) {
+      some(old) -> {
+        // The same state again, after a gap: no news.
+        if meta.resourceVersion != "" and self.shape.meta(old).resourceVersion == meta.resourceVersion {
+          return
+        }
+        self.forget(key, old)
+        self.items.put(key, item)
+        self.note(key, item)
+        self.tell(Updated(old, item))
+      }
+      none -> {
+        self.items.put(key, item)
+        self.note(key, item)
+        self.tell(Added(item))
+      }
+    }
+  }
+
+  private fn remove(self, key: String, last: T) {
+    match self.items.get(key) {
+      some(old) -> {
+        self.forget(key, old)
+        let _ = self.items.forget(key)
+        self.tell(Removed(last))
+      }
+      none -> {}
+    }
+  }
+
+  private fn tell(self, news: News[T]) {
+    match self.how.on_news {
+      some(f) -> f(news)
+      none -> {}
+    }
+  }
+
+  // ---------------------------------------------------------------- indexes
+
+  private fn places(self, item: T) -> List[String] {
+    var out: List[String] = []
+    for name in self.how.indexes.keys() {
+      match self.how.indexes[name] {
+        some(f) -> for value in f(item) {
+          out.push("{name}\0{value}")
+        }
+        none -> {}
+      }
+    }
+    out
+  }
+
+  private fn note(self, key: String, item: T) {
+    for place in self.places(item) {
+      var keys = self.index.get(place) ?? []
+      keys.push(key)
+      self.index.put(place, keys)
+    }
+  }
+
+  private fn forget(self, key: String, item: T) {
+    for place in self.places(item) {
+      var keys = self.index.get(place) ?? []
+      match keys.find(key) {
+        some(at) -> keys.remove_at(at)
+        none -> {}
+      }
+      if keys.len() == 0 {
+        let _ = self.index.forget(place)
+      } else {
+        self.index.put(place, keys)
+      }
+    }
+  }
+}
+
+private fn keep[T](target: Target, shape: Form[T], how: Keeping[T], work: Work[T], ready: Channel[!]) {
+  let started = shared.number(0)
+  let _ = stream.follow(target, shape, how.watching, fn(change: Change[T]) -> ! {
+    work.take(change)
+    let first = started.swap(0, 1)
+    match change {
+      Trouble(e) -> {
+        if first {
+          let failed: ! = e
+          ready.send(failed)
+        }
+        match how.on_trouble {
+          some(f) -> f(e)
+          none -> {}
+        }
+      }
+      _ -> if first {
+        let good: ! = nothing()
+        ready.send(good)
+      }
+    }
+  })
+}
+
+private fn nothing() -> ! {
+}

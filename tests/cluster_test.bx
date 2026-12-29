@@ -1,0 +1,236 @@
+import cluster.answers
+import cluster.cluster.{Ask, Cluster, Impersonation}
+import cluster.identity.{Identity, Plugin}
+import http
+import shared
+import tests.helping
+import time
+import websocket
+
+fn why(got: http.Response!) -> String {
+  match got {
+    ok(r) -> r.body
+    err(e) -> e.message
+  }
+}
+
+// What a request brought with it.
+fn echo(req: http.Request) -> http.Response {
+  var out = ["{req.method} {req.path}?{req.query_string}"]
+  for h in req.headers() {
+    let name = h.name.lower()
+    if name.starts_with("impersonate") or ["authorization", "user-agent", "accept", "content-type"].contains(name) {
+      out.push("{name}: {h.value}")
+    }
+  }
+  out.sort()
+  http.text(out.join("\n") + "\n" + req.body)
+}
+
+// ================================================================ what goes out
+
+fn test_a_request_carries_what_the_cluster_was_told() -> ! {
+  let c = helping.answering(echo)?.with_token("abc").with_agent("cafe-robot")
+  let r = c.ask(Ask("PATCH", "/api/v1/pods/a", {"fieldManager": "a b&c"}, "\{\}", "application/merge-patch+json"))
+  assert_eq(r.body, "PATCH /api/v1/pods/a?fieldManager=a%20b%26c\naccept: application/json\nauthorization: Bearer abc\ncontent-type: application/merge-patch+json\nuser-agent: cafe-robot\n\{\}")
+  assert_eq(c.agent_name(), "cafe-robot")
+}
+
+fn test_a_name_and_a_password() -> ! {
+  let c = helping.answering(echo)?.with_identity(Identity(user: "ada", password: "x"))
+  assert(c.ask(Ask(path: "/a"))?.body.contains("authorization: Basic YWRhOng="))
+}
+
+fn test_somebody_else_with_several_groups() -> ! {
+  let who = Impersonation("ada", ["team", "night-shift", "montreal"], "7", {"on call": "yes"})
+  let body = helping.answering(echo)?.impersonate(who).ask(Ask(path: "/a"))?.body
+  assert(body.contains("impersonate-user: ada"))
+  assert(body.contains("impersonate-uid: 7"))
+  for group in who.groups {
+    assert(body.contains("impersonate-group: {group}"))
+  }
+  assert(body.contains("impersonate-extra-on%20call: yes"))
+}
+
+fn test_a_token_file_that_changed_is_used_after_a_refusal() -> ! {
+  let count = shared.number(0)
+  let who = Identity(plugin: Plugin("p"), run_plugin: fn(_p: Plugin) => "\{\"status\":\{\"token\":\"t{count.add(1)}\"\}\}")
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    (req.header("Authorization") ?? "") == "Bearer t2" ? http.text("in") : helping.refusal(401, "Unauthorized", "Unauthorized")
+  })?.with_identity(who)
+  assert_eq(c.ask(Ask(path: "/a"))?.body, "in")
+
+  // A fixed token is asked with once.
+  let calls = shared.number(0)
+  let fixed = helping.answering(fn(_req: http.Request) -> http.Response {
+    let _ = calls.add(1)
+    helping.refusal(401, "Unauthorized", "no such token")
+  })?.with_token("t")
+  assert_eq(why(fixed.ask(Ask(path: "/a"))), "no such token")
+  assert_eq(calls.get(), 1)
+}
+
+// ================================================================ trying again
+
+fn test_a_busy_cluster_is_asked_again() -> ! {
+  let busy = helping.json(503, "")
+  let c = helping.answering(helping.in_turn([busy, busy, http.text("at last")]))
+  assert_eq(c.ask(Ask(path: "/a"))?.body, "at last")
+
+  let twice = helping.answering(helping.in_turn([busy, busy, http.text("too late")]))?.with_attempts(2)
+  let e = twice.ask(Ask(path: "/a", what: "list pods")) catch Unavailable(e) {
+    http.text("{e.message} after {e.fields["tries"] ?? ""}, {e.fields["retry"] ?? "no mark"}")
+  }
+  assert_eq(e.body, "list pods: the server answered 503 after 2, no mark")
+}
+
+fn test_a_change_is_sent_once() -> ! {
+  let c = helping.answering(helping.in_turn([helping.json(500, ""), http.text("twice")]))
+  assert_eq(why(c.ask(Ask("POST", "/a", {}, "\{\}"))), "POST /a: the server answered 500")
+
+  // Unless the cluster says that it did nothing: 429, or a time to come back.
+  let limited = helping.answering(helping.in_turn([helping.json(429, ""), http.text("good")]))
+  assert_eq(limited.ask(Ask("POST", "/a", {}, "\{\}"))?.body, "good")
+  let later = helping.answering(helping.in_turn([helping.json(503, "").with_header("Retry-After", "1"), http.text("good")]))
+  assert_eq(later.ask(Ask("POST", "/a", {}, "\{\}"))?.body, "good")
+}
+
+fn test_a_server_that_is_not_there() -> ! {
+  let c = cluster.at("http://127.0.0.1:{helping.closed_port()}")?.with_attempts(2).with_connect_timeout(500)
+  let read = c.ask(Ask(path: "/a")) catch Unavailable(e) {
+    http.text(e.fields["tries"] ?? "")
+  }
+  assert_eq(read.body, "2")
+  let write = c.ask(Ask("DELETE", "/a")) catch Unavailable(e) {
+    http.text("tried {e.fields["tries"] ?? "once"}")
+  }
+  assert_eq(write.body, "tried once")
+}
+
+// ================================================================ limits
+
+fn test_an_answer_may_not_be_larger_or_slower_than_allowed() -> ! {
+  let large = helping.answering(fn(_req: http.Request) => http.text("x".repeat(5_000)))?.with_max_size(1_000).with_attempts(1)
+  assert(why(large.ask(Ask(path: "/a"))) != "x".repeat(5_000))
+  let slow = helping.answering(fn(_req: http.Request) -> http.Response {
+    time.sleep(2_000)
+    http.text("late")
+  })?.with_timeout(100).with_attempts(0)
+  assert(why(slow.ask(Ask(path: "/a"))) != "late")
+}
+
+fn test_a_pace_lets_some_go_and_the_others_wait() -> ! {
+  let c = helping.answering(fn(_req: http.Request) => http.text("ok"))?.with_rate(20, 2)
+  let start = time.now_ms()
+  for _ in 0..4 {
+    let _ = c.ask(Ask(path: "/a"))
+  }
+  let took = time.now_ms() - start
+  assert(took >= 95)
+}
+
+// test-panic: a rate is at least 1 request in a second
+fn test_a_pace_of_nothing() {
+  let _ = (cluster.at("http://127.0.0.1:1") ?? panic("no")).with_rate(0, 1)
+}
+
+fn test_a_private_address_can_be_refused() -> ! {
+  let c = helping.answering(echo)?.public_only().with_attempts(1)
+  assert(why(c.ask(Ask(path: "/a"))) != "")
+  assert(not why(c.ask(Ask(path: "/a"))).starts_with("GET"))
+}
+
+// ================================================================ who listens
+
+fn test_warnings_are_told() -> ! {
+  let heard: Channel[String] = channel()
+  let c = helping.answering(fn(_req: http.Request) => http.text("ok").with_header("Warning", '299 - "policy/v1beta1 is \\"old\\""').with_header("Warning", "299 odd"))?.on_warning(fn(text: String) { heard.send(text) })
+  let _ = c.ask(Ask(path: "/a"))
+  assert_eq(heard.receive(), "policy/v1beta1 is \"old\"")
+  assert_eq(heard.receive(), "299 odd")
+}
+
+fn test_each_request_is_traced() -> ! {
+  let heard: Channel[String] = channel()
+  let start = fn(about: List[String]) -> String {
+    heard.send(about.slice(0, 8).join(" "))
+    "span"
+  }
+  let end = fn(token: String, about: List[String]) {
+    heard.send("{token} {about.join(" ")}")
+  }
+  let good = helping.answering(fn(_req: http.Request) => http.text("ok"))?.traced(start, end)
+  let _ = good.ask(Ask(path: "/a", what: "get pods a"))
+  assert_eq(heard.receive(), "rpc.system kubernetes rpc.method get pods a http.request.method GET url.path /a")
+  assert_eq(heard.receive(), "span http.response.status_code 200")
+
+  let bad = helping.answering(fn(_req: http.Request) => helping.refusal(404, "NotFound", "nothing there"))?.traced(start, end)
+  let _: http.Response! = bad.ask(Ask(path: "/a"))
+  let _ = heard.receive()
+  assert_eq(heard.receive(), "span error.type NotFound error.message nothing there http.response.status_code 404")
+
+  let lost = cluster.at("http://127.0.0.1:{helping.closed_port()}")?.with_attempts(1).traced(start, end)
+  let _: http.Response! = lost.ask(Ask(path: "/a"))
+  let _ = heard.receive()
+  assert((heard.receive() ?? "").starts_with("span error.type Other"))
+}
+
+// ================================================================ sockets
+
+fn socket_why(c: Cluster) -> String {
+  let got: websocket.Socket! = c.open_socket(Ask(path: "/exec", what: "create pods/exec web"), ["a=1"], websocket.Options())
+  match got {
+    ok(s) -> {
+      s.close()
+      "open"
+    }
+    err(e) -> e.message
+  }
+}
+
+fn greet(ws: websocket.Socket) -> ! {
+  ws.send("hello")
+}
+
+fn test_a_socket_opens_with_the_same_identity() -> ! {
+  let heard: Channel[String] = channel()
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    heard.send("{req.path}?{req.query_string} {req.header("Authorization") ?? ""}")
+    websocket.accept(req, greet)
+  })?.with_token("t")
+  assert_eq(socket_why(c), "open")
+  assert_eq(heard.receive(), "/exec?a=1 Bearer t")
+}
+
+fn test_a_socket_after_a_token_that_was_refused() -> ! {
+  let count = shared.number(0)
+  let who = Identity(plugin: Plugin("p"), run_plugin: fn(_p: Plugin) => "\{\"status\":\{\"token\":\"t{count.add(1)}\"\}\}")
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    (req.header("Authorization") ?? "") == "Bearer t2" ? websocket.accept(req, greet) : helping.refusal(401, "Unauthorized", "Unauthorized")
+  })?.with_identity(who)
+  assert_eq(socket_why(c), "open")
+}
+
+fn test_a_socket_that_is_refused_says_why() -> ! {
+  let gone = helping.answering(fn(_req: http.Request) => helping.refusal(404, "NotFound", "pods \\\"web\\\" not found"))
+  assert_eq(socket_why(gone), "pods \"web\" not found")
+  let stranger = helping.answering(fn(_req: http.Request) => helping.refusal(401, "Unauthorized", "who are you?"))
+  assert_eq(socket_why(stranger), "who are you?")
+
+  // A plain request that works tells nothing.
+  let odd = helping.answering(fn(req: http.Request) -> http.Response {
+    (req.header("Upgrade") ?? "") == "" ? http.text("fine") : helping.json(403, "")
+  })
+  assert_eq(socket_why(odd), "HTTP 403 Forbidden")
+  let nobody = cluster.at("http://127.0.0.1:{helping.closed_port()}")
+  assert(socket_why(nobody) != "open")
+  assert(socket_why(nobody.with_server_name("kube")).contains("tls-server-name"))
+}
+
+fn test_an_address() {
+  let bad: Cluster! = cluster.at("cafe")
+  match bad {
+    ok(_) -> assert(false)
+    err(e) -> assert_eq(answers.reason_of(e).text(), "Other")
+  }
+}

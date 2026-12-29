@@ -1,0 +1,511 @@
+/*
+  cluster/cluster.bx: a cluster to talk to, its settings, and one request to it.
+
+  A `Cluster` is a plain value: copies are cheap, every process can use the same one,
+  and each setting gives a changed copy.
+*/
+
+import calls.kind.{Kind}
+import cluster.answers
+import cluster.identity.{Identity, Keeper}
+import cluster.wire
+import http
+import retry
+import shared
+import time
+import url
+import websocket
+
+// ================================================================ what is asked
+
+// One request.
+type Ask {
+  method: String = "GET"
+  // "/api/v1/pods".
+  path: String
+  query: Map[String, String] = {}
+  #[Sensitive]
+  body: String = ""
+  type: String = "application/json"
+  accept: String = "application/json"
+  // What it is for a person and for a trace: "list pods".
+  what: String = ""
+  // Gets the answer piece by piece, as it comes, instead of all at once.
+  give: (fn(Bytes) -> !)? = none
+  // For `give`: how long the server may say nothing.
+  quiet_ms: Int = 0
+}
+
+// Who hears about each request, for traces: see `Cluster.traced`.
+type Tracer {
+  start: fn(List[String]) -> String
+  end: fn(String, List[String])
+}
+
+// Somebody else to be, when the cluster allows it (`impersonate`).
+type Impersonation {
+  user: String
+  groups: List[String] = []
+  uid: String = ""
+  extra: Map[String, String] = {}
+}
+
+// At most so many requests in a second, with some at once.
+type Pace {
+  every_ns: Int
+  burst: Int
+  next: shared.Number
+}
+
+// ================================================================ the cluster
+
+type Cluster {
+  // "https://203.0.113.7:6443".
+  server: String
+  // Where names are looked up when nothing else is said.
+  namespace: String = "default"
+
+  private who: Identity = identity.Identity()
+  private keeper: Keeper
+  // The file of the authorities to trust, "" for the system's.
+  private authority: String = ""
+  // The name that the server's certificate is for, when it isn't the address's.
+  private server_name: String = ""
+  #[Sensitive]
+  private proxy: String = ""
+  private only_public: Bool = false
+
+  private timeout_ms: Int = 30_000
+  private connect_ms: Int = 10_000
+  private most_bytes: Int = 1_073_741_824
+  private attempts: Int = 5
+  private agent: String = "binx-kubernetes"
+  private pace: Pace? = none
+  private other: Impersonation? = none
+  private tracer: Tracer? = none
+  private warned: (fn(String))? = none
+  // What discovery found, by group and version.
+  known: shared.Table[String, List[Kind]]
+
+  // ---------------------------------------------------------------- settings
+
+  // The same cluster, with names looked up in this namespace.
+  fn in_namespace(self, name: String) -> Cluster {
+    var c = self
+    c.namespace = name
+    c
+  }
+
+  // A token to show with each request.
+  fn with_token(self, token: String) -> Cluster {
+    self.with_identity(identity.Identity(token: token))
+  }
+
+  // A file with the token, read again every minute.
+  fn with_token_file(self, path: String) -> Cluster {
+    self.with_identity(identity.Identity(token_file: path))
+  }
+
+  // Who this program is, in any way: a token, a certificate, a program that says it.
+  fn with_identity(self, who: Identity) -> Cluster {
+    var c = self
+    c.who = who
+    c.keeper = identity.keeper()
+    c
+  }
+
+  // The file of the certificate authorities to trust, instead of the system's.
+  fn with_ca(self, path: String) -> Cluster {
+    var c = self
+    c.authority = path
+    c
+  }
+
+  // Another name for the server's certificate than the address's (`tls-server-name`).
+  fn with_server_name(self, name: String) -> Cluster {
+    var c = self
+    c.server_name = name
+    c
+  }
+
+  // Goes through this proxy: "http://proxy.example.com:3128", or "socks5://...", with
+  // `name:password@` before the host when it wants them. Without it, the environment
+  // says (HTTPS_PROXY and NO_PROXY).
+  fn with_proxy(self, address: String) -> Cluster {
+    var c = self
+    c.proxy = address
+    c
+  }
+
+  // Refuses an address inside of a private network, or this computer: for a cluster
+  // that a stranger names.
+  fn public_only(self) -> Cluster {
+    var c = self
+    c.only_public = true
+    c
+  }
+
+  // How long each request may take, its answer included (30 s).
+  fn with_timeout(self, ms: Int) -> Cluster {
+    var c = self
+    c.timeout_ms = ms
+    c
+  }
+
+  // How long connecting may take (10 s).
+  fn with_connect_timeout(self, ms: Int) -> Cluster {
+    var c = self
+    c.connect_ms = ms
+    c
+  }
+
+  // The largest answer that's read, in bytes, also once unpacked (1 GB).
+  fn with_max_size(self, bytes: Int) -> Cluster {
+    var c = self
+    c.most_bytes = bytes
+    c
+  }
+
+  // How often a request is tried in all when the cluster is busy or can't be
+  // reached (5).
+  fn with_attempts(self, n: Int) -> Cluster {
+    var c = self
+    c.attempts = n < 1 ? 1 : n
+    c
+  }
+
+  // At most so many requests in a second, for all the processes that use this value;
+  // `burst` of them may go at once. Without it there's no limit: a cluster makes
+  // each program wait for its turn by itself.
+  fn with_rate(self, per_second: Int, burst: Int) -> Cluster {
+    if per_second < 1 or burst < 1 {
+      panic("kubernetes: a rate is at least 1 request in a second, and 1 at once")
+    }
+    var c = self
+    c.pace = Pace(1_000_000_000 / per_second, burst, shared.number(0))
+    c
+  }
+
+  // The name of the program in the cluster's own logs.
+  fn with_agent(self, name: String) -> Cluster {
+    var c = self
+    c.agent = name
+    c
+  }
+
+  // The name given with `with_agent`: server-side apply writes it down as who did it.
+  fn agent_name(self) -> String {
+    self.agent
+  }
+
+  // Asks as somebody else (`kubectl --as`).
+  fn impersonate(self, who: Impersonation) -> Cluster {
+    var c = self
+    c.other = who
+    c
+  }
+
+  // Calls `tell` with the warnings of the cluster: a version that will go away, a
+  // field that has no effect.
+  fn on_warning(self, tell: fn(String)) -> Cluster {
+    var c = self
+    c.warned = tell
+    c
+  }
+
+  /*
+    Reports each request. `start` gets OpenTelemetry's attributes as name, value
+    pairs, and gives back a token; `end` gets the token and what happened:
+    http.response.status_code, and error.type and error.message when it failed.
+  */
+  fn traced(self, start: fn(List[String]) -> String, end: fn(String, List[String])) -> Cluster {
+    var c = self
+    c.tracer = Tracer(start, end)
+    c
+  }
+
+  // ---------------------------------------------------------------- asking
+
+  /*
+    One request, and its answer. An answer that isn't 2xx is a failure, with
+    Kubernetes' own message. Tried again when the cluster says it's busy, and, for
+    what only reads, when there was no answer at all.
+  */
+  fn ask(self, ask: Ask) -> http.Response! {
+    let token = self.trace_start(ask)
+    let got: http.Response! = self.tried(ask)
+    self.trace_end(token, got)
+    got
+  }
+
+  private fn tried(self, ask: Ask) -> http.Response! {
+    let got: http.Response! = self.many_times(ask)
+    got catch e {
+      // A mark for `retry`, which means this call and not what is around it.
+      var plain = e
+      plain.fields.remove("retry")
+      return plain
+    }
+  }
+
+  private fn many_times(self, ask: Ask) -> http.Response! {
+    // What was given piece by piece can't be given again.
+    let whole = match ask.give {
+      some(_) -> false
+      none -> true
+    }
+    let reads = ask.method == "GET" and whole
+    let policy = retry.exponential(200).tries(self.attempts).longest(10_000).patience(60_000)
+    policy.run(fn() -> http.Response! {
+      let r = self.with_fresh_credentials(ask) catch e {
+        // Nobody knows whether a change arrived.
+        return reads ? e : retry.give_up(e)
+      }
+      if r.successful() {
+        return r
+      }
+      let e = answers.failure(r, ask.what ?: "{ask.method} {ask.path}")
+      let wait = (e.fields["retry_after"] ?? "").to_int() ?? 0
+      if wait > 0 and (r.code == 429 or r.code >= 500) {
+        return retry.after(e, wait * 1_000)
+      }
+      reads or r.code == 429 ? e : retry.give_up(e)
+    })
+  }
+
+  // A refused token may be an old one: once more with another.
+  private fn with_fresh_credentials(self, ask: Ask) -> http.Response! {
+    let r = self.once(ask)
+    if r.code == 401 and self.who.renews() {
+      self.keeper.forget()
+      return self.once(ask)
+    }
+    r
+  }
+
+  private fn once(self, ask: Ask) -> http.Response! {
+    self.take_turn()
+    var q = self.request(ask)?
+    let address = self.address(ask.path, ask.query)
+    if ask.body != "" {
+      q = q.with_body(ask.body, ask.type)
+    }
+    match ask.give {
+      some(f) -> q = q.each_part(f).timeout(ask.quiet_ms)
+      none -> q = q.max_size(self.most_bytes)
+    }
+    let r = self.is_special() ? wire.send(q, ask.method, address, self.proxy, self.server_name) : q.send(ask.method, address)
+    self.tell_warnings(r)
+    r
+  }
+
+  /*
+    A WebSocket: exec, attach and port-forward. The query is a list, since it can have
+    the same name several times.
+
+    When the cluster refuses, its reasons are only in the answer to a plain request,
+    which it gets then: one that it can't act on.
+  */
+  fn open_socket(self, ask: Ask, query: List[String], options: websocket.Options) -> websocket.Socket! {
+    if self.is_special() {
+      return Invalid("exec, attach and port-forward can't go through the kubeconfig's own proxy (proxy-url), or to a certificate with another name (tls-server-name)")
+    }
+    let token = self.trace_start(ask)
+    let got: websocket.Socket! = self.socket_renewed(ask, query, options)
+    match got {
+      ok(s) -> {
+        self.trace_end(token, http.Response(101, "", "", [], http.NotStreamed))
+        s
+      }
+      err(e) -> self.refused(token, ask, query, e)
+    }
+  }
+
+  // A refused token may be an old one: once more with another.
+  private fn socket_renewed(self, ask: Ask, query: List[String], options: websocket.Options) -> websocket.Socket! {
+    self.socket_once(ask, query, options) catch Unauthorized(e) {
+      if not self.who.renews() {
+        return e
+      }
+      self.keeper.forget()
+      self.socket_once(ask, query, options)
+    }
+  }
+
+  private fn socket_once(self, ask: Ask, query: List[String], options: websocket.Options) -> websocket.Socket! {
+    self.take_turn()
+    let address = "{self.server}{ask.path}{query.len() == 0 ? "" : "?" + query.join("&")}"
+
+    // http becomes ws, and https wss.
+    websocket.connect_with("ws" + address.slice(4, address.len()), options, self.request(ask))
+  }
+
+  // Fails with the cluster's own words, when it says the same without a WebSocket.
+  private fn refused(self, token: String, ask: Ask, query: List[String], e: Error) -> websocket.Socket! {
+    var said = e
+    let refusal = match e.kind {
+      Unavailable, Failed -> false
+      _ -> true
+    }
+    if refusal {
+      let r = self.once(Ask(path: "{ask.path}{query.len() == 0 ? "" : "?" + query.join("&")}", what: ask.what)) catch _ {
+        http.text("")
+      }
+      let full = answers.failure(r, ask.what)
+      if not r.successful() and full.kind == e.kind {
+        said = full
+      }
+    }
+    let failed: http.Response! = said
+    self.trace_end(token, failed)
+    said
+  }
+
+  // A proxy of its own or another name for the certificate: see wire.bx.
+  fn is_special(self) -> Bool {
+    self.proxy != "" or self.server_name != ""
+  }
+
+  // The address of a path, with its query.
+  fn address(self, path: String, query: Map[String, String]) -> String {
+    var parts: List[String] = []
+    for name in query.keys() {
+      parts.push("{name}={url.encode(query[name] ?? "")}")
+    }
+    "{self.server}{path}{parts.len() == 0 ? "" : "?" + parts.join("&")}"
+  }
+
+  // A request with everything but its address and its body.
+  fn request(self, ask: Ask) -> http.Pending! {
+    let c = self.keeper.credentials(self.who)
+    var q = http.request().timeout(self.timeout_ms).connect_timeout(self.connect_ms).without_redirecting()
+    q = q.with_headers({"User-Agent": self.agent, "Accept": ask.accept})
+    if c.token != "" {
+      q = q.with_token(c.token)
+    } else if self.who.user != "" {
+      q = q.with_basic_auth(self.who.user, self.who.password)
+    }
+    if self.authority != "" {
+      q = q.with_ca(self.authority)
+    }
+    if c.cert != "" {
+      q = q.with_cert(c.cert, c.key)
+    }
+    if self.only_public {
+      q = q.public_only()
+    }
+    match self.other {
+      some(o) -> q.headers = with_other(q.headers, o)
+      none -> {}
+    }
+    q
+  }
+
+  private fn tell_warnings(self, r: http.Response) {
+    match self.warned {
+      some(tell) -> for h in r.headers {
+        // 299 - "policy/v1beta1 is deprecated"
+        if h.name.lower() == "warning" {
+          let from = (h.value.find("\"") ?? -1) + 1
+          let to = h.value.find_last("\"") ?? h.value.len()
+          tell(from < to ? h.value.slice(from, to).replace("\\\"", "\"") : h.value)
+        }
+      }
+      none -> {}
+    }
+  }
+
+  // Waits until this request may go, with `with_rate`.
+  private fn take_turn(self) {
+    let p = match self.pace {
+      some(p) -> p
+      none -> return
+    }
+
+    // The moment from which nothing is owed any more, one step later for each request.
+    while true {
+      let now = time.now_ns()
+      let was = p.next.get()
+      let from = was > now ? was : now
+      if p.next.swap(was, from + p.every_ns) {
+        let early = from - now - p.every_ns * (p.burst - 1)
+        if early > 0 {
+          time.sleep(early / 1_000_000 + 1)
+        }
+        return
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- traces
+
+  private fn trace_start(self, ask: Ask) -> String {
+    match self.tracer {
+      some(t) -> t.start(["rpc.system", "kubernetes", "rpc.method", ask.what ?: ask.method, "http.request.method", ask.method, "url.path", ask.path, "server.address", self.server])
+      none -> ""
+    }
+  }
+
+  private fn trace_end(self, token: String, got: http.Response!) {
+    match self.tracer {
+      some(t) -> match got {
+        ok(r) -> t.end(token, ["http.response.status_code", "{r.code}"])
+        err(e) -> {
+          var said = ["error.type", answers.reason_of(e).text(), "error.message", e.message]
+          match e.fields["status"] {
+            some(code) -> said.append(["http.response.status_code", code])
+            none -> {}
+          }
+          t.end(token, said)
+        }
+      }
+      none -> {}
+    }
+  }
+}
+
+// A cluster at an address, with nobody to be yet: "https://203.0.113.7:6443".
+fn at(server: String) -> Cluster! {
+  let address = server.ends_with("/") ? server.slice(0, server.len() - 1) : server
+  let _ = http.parse_url(address) catch e {
+    return Invalid("the cluster's address isn't one: {e.message}")
+  }
+  let known: shared.Table[String, List[Kind]] = shared.table()
+  Cluster(address, keeper: identity.keeper(), known: known)
+}
+
+/*
+  The headers of `impersonate`. Each group is a header of its own, all with the same
+  name, and a Map holds a name once: the names differ in their capitals, which HTTP
+  doesn't look at.
+*/
+private fn with_other(headers: Map[String, String], o: Impersonation) -> Map[String, String] {
+  var out = headers
+  out["Impersonate-User"] = o.user
+  if o.uid != "" {
+    out["Impersonate-Uid"] = o.uid
+  }
+  for i in 0..o.groups.len() {
+    out[capitals("impersonate-group", i)] = o.groups[i]
+  }
+  for name in o.extra.keys() {
+    out["Impersonate-Extra-{url.encode(name)}"] = o.extra[name] ?? ""
+  }
+  out
+}
+
+// `text` with the letters in capitals that the bits of `n` say.
+private fn capitals(text: String, n: Int) -> String {
+  var out = ""
+  var rest = n
+  for i in 0..text.len() {
+    let c = text.slice(i, i + 1)
+    if c == "-" {
+      out = out + c
+    } else {
+      out = out + (rest % 2 == 1 ? c.upper() : c)
+      rest = rest / 2
+    }
+  }
+  out
+}

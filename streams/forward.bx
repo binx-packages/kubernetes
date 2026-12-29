@@ -1,0 +1,189 @@
+/*
+  streams/forward.bx: a port of a pod, as if it were on this computer.
+
+  Each connection gets a WebSocket of its own: one that ends badly takes no other with
+  it.
+*/
+
+import calls.target.{Target}
+import cluster.cluster.{Ask}
+import net
+import process
+import streams.session
+import websocket
+
+// One connection to a port of a pod.
+type Pipe {
+  private socket: websocket.Socket
+
+  // What arrives; none when the other side has ended.
+  fn receive(self) -> Bytes?! {
+    while true {
+      let data = match self.socket.receive()? {
+        some(m) -> session.bytes_of(m)
+        none -> return none
+      }
+      if data.len() < 2 {
+        continue
+      }
+      let rest = data.slice(1, data.len())
+      if data.byte(0) == 1 {
+        self.socket.close()
+        return Unavailable("the pod: {rest.to_string_lossy().trim()}")
+      }
+      return rest
+    }
+  }
+
+  // false when the other side has ended.
+  @ignorable
+  fn send(self, data: Bytes) -> Bool! {
+    let size = 32_768
+    var from = 0
+    while from < data.len() {
+      let to = from + size < data.len() ? from + size : data.len()
+      var out: List[Byte] = [0]
+      out.append(data.slice(from, to))
+      if not self.socket.send_bytes(out.to_bytes()) {
+        return false
+      }
+      from = to
+    }
+    self.socket.is_open()
+  }
+
+  fn close(self) {
+    self.socket.close()
+  }
+}
+
+// Connects to a port of a pod.
+fn open(target: Target, name: String, port: Int) -> Pipe! {
+  if port < 1 or port > 65_535 {
+    return Invalid("a port is from 1 to 65535, and not {port}")
+  }
+  var pod = target
+  pod.part = "portforward"
+  let options = websocket.Options(max_message: 16_777_216, protocols: ["v4.channel.k8s.io"])
+  let ask = Ask(path: pod.one(name, ""), what: pod.what("create", name))
+  let socket = target.cluster.open_socket(ask, ["ports={port}"], options)
+
+  // The first message of each of the two channels is only the number of the port.
+  for _ in 0..2 {
+    let size = match socket.receive()? {
+      some(m) -> session.bytes_of(m).len()
+      none -> 0
+    }
+    if size != 3 {
+      socket.close()
+      return Unavailable(size == 0 ? "the cluster ended the port-forward at once" : "the cluster began the port-forward in a way that isn't known")
+    }
+  }
+  Pipe(socket)
+}
+
+// ================================================================ a port of this computer
+
+// A port of this computer that leads to a pod's.
+type Forward {
+  // On this computer: other computers can't reach it.
+  port: Int
+  private listener: net.Listener
+  // Closed when it's over: every connection waits for that.
+  private over: Channel[Bool]
+
+  fn address(self) -> String {
+    "127.0.0.1:{self.port}"
+  }
+
+  // Ends it, with its connections.
+  fn stop(self) {
+    self.over.close()
+    self.listener.close_listener()
+  }
+}
+
+/*
+  Starts it: `local` 0 takes any free port. `tell` hears what goes wrong with a
+  connection. It ends with the process that asked for it.
+*/
+fn start(target: Target, name: String, port: Int, local: Int, tell: (fn(Error))?) -> Forward! {
+  // A pod that isn't there, or that isn't allowed, says so now.
+  open(target, name, port)?.close()
+  let listener = net.listen_on("127.0.0.1", local)
+  let f = Forward(listener.port, listener, channel())
+  spawn accept(f, target, name, port, tell)
+  spawn stop_after(process.current(), f)
+  f
+}
+
+private fn stop_after(owner: Process, f: Forward) {
+  let _ = owner.wait()
+  f.stop()
+}
+
+private fn accept(f: Forward, target: Target, name: String, port: Int, tell: (fn(Error))?) {
+  while true {
+    match f.listener.accept() {
+      some(c) -> spawn one(f, c, target, name, port, tell)
+      none -> return
+    }
+  }
+}
+
+// One connection, both ways, until either side ends, or all of it.
+private fn one(f: Forward, c: net.Conn, target: Target, name: String, port: Int, tell: (fn(Error))?) {
+  let pipe = open(target, name, port) catch e {
+    c.close()
+    say(tell, e)
+    return
+  }
+  let up = spawn upwards(c, pipe)
+  let guard = spawn close_after(f.over, c, pipe)
+  while true {
+    let data = pipe.receive() catch e {
+      say(tell, e)
+      break
+    }
+    match data {
+      some(b) -> if not c.write_bytes(b) {
+        break
+      }
+      none -> break
+    }
+  }
+  guard.stop()
+  up.stop()
+  pipe.close()
+  c.close()
+}
+
+private fn close_after(over: Channel[Bool], c: net.Conn, pipe: Pipe) {
+  let _ = over.receive()
+  c.close()
+  pipe.close()
+}
+
+private fn upwards(c: net.Conn, pipe: Pipe) {
+  while true {
+    match c.read_bytes() {
+      some(b) -> {
+        let sent = pipe.send(b) catch _ {
+          false
+        }
+        if not sent {
+          return
+        }
+      }
+      none -> break
+    }
+  }
+  pipe.close()
+}
+
+private fn say(tell: (fn(Error))?, e: Error) {
+  match tell {
+    some(f) -> f(e)
+    none -> {}
+  }
+}

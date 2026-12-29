@@ -1,0 +1,382 @@
+import calls.api.{Partial, Resource}
+import calls.scaling.{Scale}
+import calls.target.{Deleting}
+import cluster.cluster.{Ask}
+import http
+import json
+import jsonpatch
+import resources.apps_v1.{Deployment, DeploymentSpec}
+import resources.core_v1.{ConfigMap, Container, Pod, PodSpec, PodTemplateSpec, Secret}
+import resources.meta_v1.{LabelSelector, ObjectMeta}
+import shared
+import testing.pretend.{Pretending}
+import tests.helping
+
+type CafeSpec {
+  shots: Int = 1
+  milk: String? = none
+}
+
+// A kind of this program's own.
+#[Resource(group: "cafe.example.com", version: "v1", resource: "espressos")]
+type Espresso {
+  metadata: ObjectMeta = ObjectMeta()
+  spec: CafeSpec = CafeSpec()
+}
+
+fn pod(name: String, app: String) -> Pod {
+  Pod(ObjectMeta(name: name, labels: {"app": app}), PodSpec(containers: [Container(name: "web", image: "nginx:1.29")]))
+}
+
+fn deployment(name: String) -> Deployment {
+  let labels = {"app": name}
+  let template = PodTemplateSpec(ObjectMeta(labels: labels), PodSpec(containers: [Container(name: "web", image: "nginx:1.29")]))
+  Deployment(ObjectMeta(name: name), DeploymentSpec(replicas: 2, selector: LabelSelector(matchLabels: labels), template: template))
+}
+
+fn why[T](got: T!) -> String {
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn failure(got: !) -> String {
+  match got {
+    ok -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn names(list: List[Pod]) -> List[String] {
+  var out: List[String] = []
+  for p in list {
+    out.push("{p.metadata.namespace}/{p.metadata.name}")
+  }
+  out
+}
+
+// ================================================================ reading
+
+fn test_one_and_none() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  let made = pods.create(pod("web", "shop"))
+  assert(made.metadata.uid != "")
+  assert_eq(pods.get("web")?.spec.containers[0].image, "nginx:1.29")
+  assert_eq(why(pods.get("api")), "pods \"api\" not found")
+  match pods.find("api")? {
+    some(_) -> assert(false)
+    none -> {}
+  }
+  assert_eq(((pods.find("web")?) ?? Pod()).metadata.name, "web")
+
+  there.fail(403, "Forbidden", "pods is forbidden", 1, 0)
+  let refused: Pod?! = pods.find("web")
+  match refused {
+    err(Forbidden) -> {}
+    _ -> assert(false)
+  }
+}
+
+fn test_a_list_with_selectors_and_namespaces() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  let _ = pods.create(pod("a", "shop"))
+  let _ = pods.create(pod("b", "bar"))
+  let _ = pods.in_namespace("montreal").create(pod("c", "shop"))
+  assert_eq(names(pods.list()), ["default/a", "default/b"])
+  assert_eq(names(pods.everywhere().list()), ["default/a", "default/b", "montreal/c"])
+  assert_eq(names(pods.everywhere().labels({"app": "shop"}).list()), ["default/a", "montreal/c"])
+  assert_eq(names(pods.labels_matching("app in (bar,x)").list()), ["default/b"])
+  assert_eq(names(pods.selected_by(LabelSelector(matchLabels: {"app": "bar"})).list()), ["default/b"])
+  assert_eq(names(pods.fields("metadata.name=a").list()), ["default/a"])
+  assert(why(pods.labels({"app": "a,b"}).list()).contains("isn't a label"))
+  assert(why(pods.selected_by(LabelSelector(matchLabels: {"a b": "x"})).list()).contains("isn't a label"))
+}
+
+fn test_a_list_in_pages() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  for i in 0..7 {
+    let _ = pods.create(pod("p{i}", "shop"))
+  }
+  assert_eq(pods.page_size(3).list().len(), 7)
+  assert_eq(pods.page_size(-1).list().len(), 7)
+  let first = pods.page(3, "")
+  assert_eq(first.items.len(), 3)
+  assert_eq(first.metadata.remainingItemCount, 4)
+  let second = pods.page(3, first.metadata.continue)
+  assert_eq(second.items[0].metadata.name, "p3")
+
+  let seen: Channel[String] = channel()
+  pods.page_size(2).each(fn(p: Pod) -> ! { seen.send(p.metadata.name) })
+  for i in 0..7 {
+    assert_eq(seen.receive(), "p{i}")
+  }
+  assert_eq(why(pods.page_size(2).at_most(4).list()), "there are more than 4 pods: raise the limit with at_most, or take them page by page")
+  let state = pods.listed()?.metadata.resourceVersion
+  assert((state.to_int() ?? 0) > 0)
+  assert_eq(pods.at_version("0").list().len(), 7)
+  assert_eq(pods.at_version("0").get("p1")?.metadata.name, "p1")
+}
+
+fn page(name: String, next: String) -> http.Response {
+  helping.json(200, "\{\"metadata\":\{\"resourceVersion\":\"5\",\"continue\":\"{next}\"\},\"items\":[\{\"metadata\":\{\"name\":\"{name}\"\}\}]\}")
+}
+
+fn test_pages_that_go_wrong() -> ! {
+  // The state was forgotten between two pages: everything again, in one go.
+  let gone = helping.refusal(410, "Expired", "too old")
+  let c = helping.answering(helping.in_turn([page("a", "t"), gone, page("all", "")]))
+  assert_eq(c.pods().list()?[0].metadata.name, "all")
+
+  // Without pages there's nothing else to ask.
+  let whole = helping.answering(helping.in_turn([gone]))
+  assert_eq(why(whole.pods().page_size(0).list()), "too old")
+
+  // A server that never gets further.
+  let stuck = helping.answering(helping.in_turn([page("a", "t")]))
+  assert(why(stuck.pods().list()).contains("the same page"))
+  assert(failure(stuck.pods().each(fn(_p: Pod) -> ! { return })).contains("the same page"))
+}
+
+// ================================================================ writing
+
+fn test_changing_what_is_there() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  var m = maps.create(ConfigMap(metadata: ObjectMeta(name: "menu"), data: {"latte": "5.25"}))
+  assert_eq(why(maps.create(m)), "configmaps \"menu\" already exists")
+  m.data["tea"] = "3"
+  let after = maps.replace(m)
+  assert_eq(after.data.len(), 2)
+
+  // `m` is old now.
+  let old: ConfigMap! = maps.replace(m)
+  match old {
+    err(Conflict) -> {}
+    _ -> assert(false)
+  }
+  assert_eq(maps.merge("menu", {"data": {"tea": "3.50"}})?.data["tea"], "3.50")
+  assert_eq(maps.merge_lists("menu", {"data": {"cake": "7"}})?.data["cake"], "7")
+  let steps = jsonpatch.parse('[{"op":"remove","path":"/data/cake"}]')
+  assert_eq(maps.patch_steps("menu", steps)?.data["cake"], none)
+  assert_eq(maps.patch("menu", "application/merge-patch+json", '{"data":{"tea":null}}')?.data["tea"], none)
+}
+
+fn test_a_change_starts_again_when_somebody_was_quicker() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(ConfigMap(metadata: ObjectMeta(name: "count"), data: {"n": "1"}))
+  let tries = shared.number(0)
+  let done = maps.change("count", fn(m: ConfigMap) -> ConfigMap! {
+    if tries.add(1) == 1 {
+      let _ = maps.merge("count", {"data": {"other": "x"}})
+    }
+    var next = m
+    next.data["n"] = "2"
+    next
+  })
+  assert_eq(done.data, {"n": "2", "other": "x"})
+  assert_eq(tries.get(), 2)
+
+  // Nothing to change: nothing is sent.
+  let before = there.requests().len()
+  let same = maps.change("count", fn(m: ConfigMap) => m)
+  assert_eq(same.data.len(), 2)
+  assert_eq(there.requests().len(), before + 1)
+  assert_eq(why(maps.change("count", fn(_m: ConfigMap) -> ConfigMap! { Conflict("not today") })), "not today")
+}
+
+fn test_a_change_keeps_what_this_package_does_not_know() -> ! {
+  let there = pretend.pretend()
+  there.set("
+apiVersion: v1
+kind: Pod
+metadata: \{name: web, labels: \{app: shop\}\}
+spec: \{containers: [\{name: web, image: a\}], brandNew: \{x: 1\}\}
+")
+  let cluster = there.cluster()
+  let _ = cluster.pods().change("web", fn(p: Pod) -> Pod! {
+    var next = p
+    next.metadata.labels["tier"] = "front"
+    next
+  })
+  let raw = cluster.ask(Ask(path: "/api/v1/namespaces/default/pods/web"))?.body
+  assert(raw.contains('"brandNew":{"x":1}'))
+  assert(raw.contains('"tier":"front"'))
+}
+
+fn test_made_or_changed() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let start = ConfigMap(metadata: ObjectMeta(name: "menu", namespace: "montreal"))
+  let set = fn(m: ConfigMap) -> ConfigMap! {
+    var next = m
+    next.data["n"] = (next.data["n"] ?? "") + "+"
+    next
+  }
+  assert_eq(maps.create_or_change(start, set)?.data["n"], "+")
+  assert_eq(maps.create_or_change(start, set)?.data["n"], "++")
+  assert_eq(maps.create_or_change(ConfigMap(metadata: ObjectMeta(name: "here")), set)?.metadata.namespace, "default")
+}
+
+fn test_made_by_somebody_else_meanwhile() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let first = shared.number(0)
+  let start = ConfigMap(metadata: ObjectMeta(name: "menu"))
+  let done = maps.create_or_change(start, fn(m: ConfigMap) -> ConfigMap! {
+    if first.add(1) == 1 {
+      let _ = maps.create(start)
+    }
+    var next = m
+    next.data["n"] = "1"
+    next
+  })
+  assert_eq(done.data["n"], "1")
+  assert_eq(first.get(), 2)
+}
+
+fn test_server_side_apply() -> ! {
+  let there = pretend.pretend()
+  let all = there.cluster().deployments().as_manager("cafe").force()
+  let made = all.apply(deployment("shop"))
+  assert_eq(made.spec.replicas, 2)
+  var next = deployment("shop")
+  next.spec.replicas = 5
+  assert_eq(all.apply(next)?.spec.replicas, 5)
+  assert_eq(there.cluster().deployments().apply(next)?.metadata.generation, 2)
+}
+
+fn test_what_a_write_asks_of_the_server() -> ! {
+  let heard: Channel[String] = channel()
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    heard.send("{req.method} {req.query_string}")
+    helping.json(200, '{"metadata":{"name":"a"}}')
+  })?.with_agent("robot")
+  let pods = c.pods().dry_run().checking("Strict")
+  let _ = pods.create(pod("a", "b"))
+  assert_eq(heard.receive(), "POST dryRun=All&fieldValidation=Strict")
+  let _ = pods.as_manager("me").replace(pod("a", "b"))
+  assert_eq(heard.receive(), "PUT dryRun=All&fieldManager=me&fieldValidation=Strict")
+  let _ = c.pods().force().apply(pod("a", "b"))
+  assert_eq(heard.receive(), "PATCH fieldManager=robot&force=true")
+}
+
+fn test_a_dry_run_changes_nothing() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  assert_eq(pods.dry_run().create(pod("web", "a"))?.metadata.name, "web")
+  assert_eq(pods.list().len(), 0)
+  let _ = pods.create(pod("web", "a"))
+  pods.dry_run().delete("web")
+  assert_eq(pods.list().len(), 1)
+}
+
+// ================================================================ parts
+
+fn test_the_status_is_apart() -> ! {
+  let there = pretend.pretend()
+  let all = there.cluster().deployments()
+  var d = all.create(deployment("shop"))
+  d.status.readyReplicas = 2
+  d.spec.replicas = 9
+  let after = all.status().replace(d)
+  assert_eq(after.status.readyReplicas, 2)
+  assert_eq(after.spec.replicas, 2)
+  assert_eq(all.status().merge("shop", {"status": {"readyReplicas": 1}})?.status.readyReplicas, 1)
+
+  // And the rest doesn't change it.
+  assert_eq(all.merge("shop", {"status": {"readyReplicas": 7}})?.status.readyReplicas, 1)
+}
+
+fn test_how_many_copies() -> ! {
+  let there = pretend.pretend()
+  let all = there.cluster().deployments()
+  let _ = all.create(deployment("shop"))
+  let now: Scale = all.scale("shop")
+  assert_eq(now.spec.replicas, 2)
+  assert_eq(now.status.selector, "app=shop")
+  assert_eq(all.scale_to("shop", 4)?.spec.replicas, 4)
+  assert_eq(all.get("shop")?.spec.replicas, 4)
+  assert_eq(why(all.scale_to("shop", -1)), "there can't be -1 copies")
+}
+
+// ================================================================ deleting
+
+fn test_deleting() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  let made = pods.create(pod("a", "shop"))
+  let _ = pods.create(pod("b", "shop"))
+  let _ = pods.create(pod("c", "bar"))
+  assert(failure(pods.delete_with("a", Deleting(uid: "other"))).contains("the precondition failed"))
+  pods.delete_with("a", Deleting(grace_seconds: 0, uid: made.metadata.uid))
+  assert(not pods.delete_if_there("a"))
+  assert(pods.delete_if_there("b"))
+  assert_eq(failure(pods.delete("b")), "pods \"b\" not found")
+  let _ = pods.create(pod("d", "shop"))
+  pods.labels({"app": "shop"}).delete_all(Deleting())
+  assert_eq(names(pods.list()), ["default/c"])
+  there.fail(403, "Forbidden", "no", 1, 0)
+  let refused: Bool! = pods.delete_if_there("c")
+  assert_eq(why(refused), "no")
+}
+
+fn test_finalizers_and_owners() -> ! {
+  let there = pretend.pretend()
+  let cluster = there.cluster()
+  let pods = cluster.pods()
+  let one = pods.create(pod("web", "shop"))
+  let held = pods.add_finalizer(one, "cafe.example.com/account")
+  assert_eq(held.metadata.finalizers, ["cafe.example.com/account"])
+  pods.delete("web")
+  let marked = pods.get("web")
+  assert(json.encode(marked.metadata.deletionTimestamp) != "null")
+  let _ = pods.remove_finalizer(marked, "cafe.example.com/account")
+  assert(not pods.delete_if_there("web"))
+
+  let owner = cluster.deployments().create(deployment("shop"))
+  var child = pod("shop-1", "shop")
+  child.metadata.ownerReferences = [cluster.deployments().owner(owner)]
+  let _ = pods.create(child)
+  cluster.deployments().delete("shop")
+  assert_eq(pods.list().len(), 0)
+
+  let about = pods.reference(one)
+  assert_eq("{about.kind ?? ""} {about.namespace ?? ""}/{about.name ?? ""}", "Pod default/web")
+}
+
+// ================================================================ forms
+
+fn test_only_the_metadata() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  let _ = pods.create(pod("web", "shop"))
+  let small = pods.only_metadata()
+  assert_eq(small.list()?[0].metadata.labels, {"app": "shop"})
+  assert_eq(small.get("web")?.metadata.name, "web")
+  let seen = small.wait_for("web", 2_000, fn(p: Partial) => p.metadata.name == "web")
+  assert_eq(small.text(seen).contains("containers"), false)
+}
+
+fn test_a_kind_of_your_own() -> ! {
+  let own = pretend.pretend_with(Pretending(kinds: [Espresso.on(pretend.pretend()?.cluster()).target.kind]))
+  let cafes = Espresso.on(own.cluster())
+  let made = cafes.create(Espresso(ObjectMeta(name: "allonge"), CafeSpec(2)))
+  assert_eq(made.spec, CafeSpec(2))
+  assert_eq(cafes.text(made).slice(0, 63), '{"apiVersion":"cafe.example.com/v1","kind":"Espresso","metadata')
+  assert_eq(cafes.parse('{"spec":{"shots":3,"milk":null}}')?.spec.shots, 3)
+}
+
+fn test_a_secret_goes_whole_and_never_shows() -> ! {
+  let there = pretend.pretend()
+  let all = there.cluster().secrets()
+  let s = all.create(Secret(metadata: ObjectMeta(name: "db"), stringData: {"password": "hunter2"}))
+  assert_eq(s.stringData["password"], "hunter2")
+  assert(not json.encode(s).contains("hunter2"))
+  assert(why(all.merge("db", s)).contains("hidden secret"))
+  assert(why(all.merge_lists("db", s)).contains("hidden secret"))
+}

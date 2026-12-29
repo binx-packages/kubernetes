@@ -1,0 +1,73 @@
+import calls.form.{Listed}
+import calls.kind.{Kind}
+import cluster.cluster
+import resources.core_v1.{Pod}
+
+fn pods() -> form.Form[Pod]! {
+  Pod.on(cluster.at("http://localhost:1")).form
+}
+
+fn kind() -> Kind! {
+  Pod.on(cluster.at("http://localhost:1")).target.kind
+}
+
+// How many items were read in parts, -1 when that couldn't be done.
+fn parts(text: String, cores: Int) -> Int! {
+  let got = form.in_parts(pods(), text, kind(), cores)
+  match got {
+    some(list) -> list.items.len()
+    none -> -1
+  }
+}
+
+fn list(n: Int, more: String) -> String {
+  var items: List[String] = []
+  for i in 0..n {
+    items.push("\{\"metadata\":\{\"name\":\"web-{i}\",\"annotations\":\{\"note\":\"{more}{"x".repeat(300)}\"\}\},\"spec\":\{\"containers\":[\{\"name\":\"a\",\"image\":null\}]\}\}")
+  }
+  "\{\"kind\":\"PodList\",\"metadata\":\{\"resourceVersion\":\"900\",\"continue\":\"next\"\},\"items\":[{items.join(",")}]\}\n"
+}
+
+fn test_a_long_list_is_read_in_parts() -> ! {
+  let text = list(3_000, "")
+  let whole = form.in_parts(pods(), text, kind(), 4) ?? Listed()
+  assert_eq(whole.items.len(), 3_000)
+  for i in [0, 1, 749, 750, 751, 1_500, 2_250, 2_999] {
+    assert_eq(whole.items[i].metadata.name, "web-{i}")
+  }
+  assert_eq(whole.metadata.resourceVersion, "900")
+  assert_eq(whole.metadata.continue, "next")
+  assert_eq(form.read_list(pods(), text, kind())?.items.len(), 3_000)
+}
+
+fn test_a_short_list_is_read_as_one() -> ! {
+  assert_eq(form.read_list(pods(), list(2, ""), kind())?.items.len(), 2)
+  assert_eq(form.read_list(pods(), '{"metadata":{},"items":null}', kind())?.items.len(), 0)
+}
+
+fn test_a_cut_inside_of_a_text_is_noticed() -> ! {
+  // The space between two items, in the middle of each one.
+  let text = list(3_000, "\\\"\},\{\\\"metadata\\\":\{")
+  let odd = text.replace("\\\"\},\{\\\"metadata\\\":\{", "'\},\{'metadata':\{")
+  assert_eq(form.read_list(pods(), odd, kind())?.items.len(), 3_000)
+
+  // A real one: a list inside of an item that looks like the list itself.
+  var inside: List[String] = []
+  for _ in 0..4_000 {
+    inside.push("\{\"metadata\":\{\"name\":\"{"y".repeat(100)}\"\}\}")
+  }
+  let nested = "\{\"items\":[\{\"metadata\":\{\"name\":\"one\"\},\"other\":[{inside.join(",")}]\}]\}"
+  assert_eq(parts(nested, 4), -1)
+  assert_eq(form.read_list(pods(), nested, kind())?.items[0].metadata.name, "one")
+}
+
+fn test_what_is_no_list_is_not_cut() -> ! {
+  assert_eq(parts("x".repeat(900_000), 4), -1)
+  assert_eq(parts("\"items\":[" + "x".repeat(900_000), 4), -1)
+
+  // Fewer items than cores, and a wrong part around them.
+  let few = list(2, "z".repeat(400_000))
+  assert_eq(parts(few, 8), 2)
+  let broken = list(2, "z".repeat(400_000)).replace("\"metadata\":\{\"resourceVersion\":\"900\"", "\"metadata\":\{\"resourceVersion\":9")
+  assert_eq(parts(broken, 8), -1)
+}

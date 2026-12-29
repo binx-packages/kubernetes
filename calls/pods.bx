@@ -1,0 +1,165 @@
+/*
+  calls/pods.bx: what only some kinds can do: logs and commands of pods, restarting a
+  deployment, taking a node out of use.
+*/
+
+import calls.api.{Api}
+import resources.apps_v1.{DaemonSet, Deployment, StatefulSet}
+import resources.core_v1.{Node, Pod, ServiceAccount}
+import resources.meta_v1.{ObjectMeta}
+import json
+import streams.forward
+import streams.logs.{Logs}
+import streams.session.{Command, CommandResult, Session}
+import texts.tidy
+import time
+
+private type EvictionManifest {
+  apiVersion: String = "policy/v1"
+  kind: String = "Eviction"
+  metadata: ObjectMeta
+}
+
+extend Api[Pod] {
+  // ---------------------------------------------------------------- logs
+
+  // What a pod wrote until now.
+  fn logs(self, name: String) -> String! {
+    logs.read(self.target, name, Logs())
+  }
+
+  // `logs`, with settings: which container, only the last lines...
+  fn logs_with(self, name: String, how: Logs) -> String! {
+    logs.read(self.target, name, how)
+  }
+
+  // Gives each line as it's written, until the container ends or `give` fails.
+  fn follow_logs(self, name: String, how: Logs, give: fn(String) -> !) -> ! {
+    logs.follow(self.target, name, how, give)
+  }
+
+  // ---------------------------------------------------------------- commands
+
+  // Runs a command in a pod to its end. Its number says how it went: 0 is well.
+  fn exec(self, name: String, command: List[String]) -> CommandResult! {
+    self.exec_with(name, Command(command))
+  }
+
+  // `exec`, with settings: which container, what it gets to read, how long.
+  fn exec_with(self, name: String, command: Command) -> CommandResult! {
+    session.run(self.target, name, command)
+  }
+
+  // Starts a command and talks with it: a shell, a program that goes on.
+  fn session(self, name: String, command: Command) -> Session! {
+    session.exec(self.target, name, command)
+  }
+
+  // Talks with the program that the container runs.
+  fn attach(self, name: String, how: Command) -> Session! {
+    session.attach(self.target, name, how)
+  }
+
+  // ---------------------------------------------------------------- ports
+
+  // Connects to a port of a pod.
+  fn connect(self, name: String, port: Int) -> forward.Pipe! {
+    forward.open(self.target, name, port)
+  }
+
+  // Makes a port of this computer lead to a pod's: `local` 0 takes any free one.
+  fn forward(self, name: String, port: Int, local: Int) -> forward.Forward! {
+    forward.start(self.target, name, port, local, none)
+  }
+
+  // `forward`, and `tell` hears what goes wrong with a connection.
+  fn forward_telling(self, name: String, port: Int, local: Int, tell: fn(Error)) -> forward.Forward! {
+    forward.start(self.target, name, port, local, tell)
+  }
+
+  // ---------------------------------------------------------------- leaving
+
+  // Asks a pod to go, if its disruption budget allows it: Unavailable when it doesn't
+  // now. `delete` doesn't ask.
+  fn evict(self, name: String) -> ! {
+    let manifest = EvictionManifest(metadata: ObjectMeta(name: name, namespace: self.target.place()))
+    let _ = self.part("eviction").target.create_part(name, tidy.without_nothing(json.encode(manifest)))
+  }
+}
+
+// ================================================================ restarting
+
+let RESTARTED = "kubectl.kubernetes.io/restartedAt"
+
+private fn restart_text() -> String {
+  "\{\"spec\":\{\"template\":\{\"metadata\":\{\"annotations\":\{\"{RESTARTED}\":\"{time.now().iso()}\"\}\}\}\}\}"
+}
+
+extend Api[Deployment] {
+  // Replaces its pods, a few at a time.
+  fn restart(self, name: String) -> Deployment! {
+    self.patch(name, "application/merge-patch+json", restart_text())
+  }
+}
+
+extend Api[StatefulSet] {
+  // Replaces its pods, one at a time.
+  fn restart(self, name: String) -> StatefulSet! {
+    self.patch(name, "application/merge-patch+json", restart_text())
+  }
+}
+
+extend Api[DaemonSet] {
+  // Replaces its pods, node after node.
+  fn restart(self, name: String) -> DaemonSet! {
+    self.patch(name, "application/merge-patch+json", restart_text())
+  }
+}
+
+// ================================================================ nodes
+
+extend Api[Node] {
+  // No new pods on this node. Those that are there stay.
+  fn cordon(self, name: String) -> Node! {
+    self.patch(name, "application/merge-patch+json", "\{\"spec\":\{\"unschedulable\":true\}\}")
+  }
+
+  // New pods may come again.
+  fn uncordon(self, name: String) -> Node! {
+    self.patch(name, "application/merge-patch+json", "\{\"spec\":\{\"unschedulable\":null\}\}")
+  }
+}
+
+// ================================================================ tokens
+
+private type TokenSpec {
+  audiences: List[String]
+  expirationSeconds: Int
+}
+
+private type TokenRequest {
+  apiVersion: String = "authentication.k8s.io/v1"
+  kind: String = "TokenRequest"
+  spec: TokenSpec
+}
+
+// A token for a service account.
+type AccountToken {
+  #[Sensitive]
+  token: String = ""
+  expirationTimestamp: time.Time? = none
+}
+
+private type TokenAnswer {
+  status: AccountToken = AccountToken()
+}
+
+extend Api[ServiceAccount] {
+  // Makes a token that lasts `seconds` (600 at least). `audiences` says who it's for:
+  // none is the cluster itself.
+  fn new_token(self, name: String, seconds: Int, audiences: List[String]) -> AccountToken! {
+    let text = json.encode(TokenRequest(spec: TokenSpec(audiences, seconds)))
+    let answer: TokenAnswer = json.decode(self.part("token").target.create_part(name, text))
+    answer.status
+  }
+}

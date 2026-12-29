@@ -1,0 +1,325 @@
+/*
+  calls/target.bx: which resources a call is about, and the requests for them. It knows
+  addresses and JSON, and no types: those are in form.bx.
+*/
+
+import calls.kind.{Kind}
+import cluster.cluster.{Ask, Cluster}
+import json
+import resources.meta_v1.{LabelSelector}
+import texts.tidy
+import url
+
+// What the server does with a field that it doesn't know, or that's there twice.
+enum Checking {
+  CheckingStrict = "Strict"
+  CheckingWarn = "Warn"
+  CheckingIgnore = "Ignore"
+}
+
+// What happens to what a resource owns when it's deleted.
+enum Propagation {
+  // It's deleted afterwards.
+  PropagationBackground = "Background"
+  // It's deleted before.
+  PropagationForeground = "Foreground"
+  // It stays.
+  PropagationOrphan = "Orphan"
+}
+
+// How something is deleted.
+type Deleting {
+  // How long it may take to end by itself: 0 is at once.
+  grace_seconds: Int? = none
+  propagation: Propagation? = none
+  // Only if it's still this one.
+  uid: String = ""
+  resource_version: String = ""
+}
+
+private type Preconditions {
+  uid: String?
+  resourceVersion: String?
+}
+
+private type DeleteOptions {
+  apiVersion: String = "v1"
+  kind: String = "DeleteOptions"
+  gracePeriodSeconds: Int? = none
+  propagationPolicy: Propagation? = none
+  preconditions: Preconditions? = none
+  dryRun: List[String]? = none
+}
+
+type Target {
+  cluster: Cluster
+  kind: Kind
+  // none: the cluster's namespace. "": all of them.
+  namespace: String? = none
+  labels: String = ""
+  fields: String = ""
+  // How many a list asks for at once, and takes in all.
+  page: Int = 500
+  most: Int = 1_000_000
+  // An older state, for `list`: "0" is any, from the server's memory.
+  version: String = ""
+  // "status", "scale"...: a part of the resource that has its own address.
+  part: String = ""
+  dry: Bool = false
+  manager: String = ""
+  force: Bool = false
+  checking: Checking? = none
+  // Only the metadata of each: less to send, and to read.
+  only_metadata: Bool = false
+  // What was wrong with a setting: the call says it.
+  problem: String = ""
+
+  // ---------------------------------------------------------------- addresses
+
+  // The namespace that a call without another one is about; "" for all, and for what
+  // isn't in one.
+  fn place(self) -> String {
+    self.kind.namespaced ? self.namespace ?? self.cluster.namespace : ""
+  }
+
+  // The address of the list, in `namespace` when it isn't "".
+  private fn collection(self, namespace: String) -> String! {
+    if self.problem != "" {
+      return Invalid(self.problem)
+    }
+    if namespace == "" {
+      return "{self.kind.root()}/{self.kind.resource}"
+    }
+    "{self.kind.root()}/namespaces/{segment(namespace, "namespace")}/{self.kind.resource}"
+  }
+
+  // The address of one resource.
+  fn one(self, name: String, namespace: String) -> String! {
+    let where_ = self.home(namespace)
+    let part = self.part == "" ? "" : "/{self.part}"
+    "{self.collection(where_)}/{segment(name, "name")}{part}"
+  }
+
+  // The namespace of one resource: its own, or the one of this target.
+  private fn home(self, namespace: String) -> String! {
+    let found = self.kind.namespaced ? namespace ?: self.place() : ""
+    if found == "" and self.kind.namespaced {
+      return Invalid("which namespace? {self.kind.kind} is in one: say it with in_namespace")
+    }
+    found
+  }
+
+  // ---------------------------------------------------------------- settings for the address
+
+  private fn writing(self) -> Map[String, String] {
+    var q: Map[String, String] = {}
+    if self.dry {
+      q["dryRun"] = "All"
+    }
+    if self.manager != "" {
+      q["fieldManager"] = self.manager
+    }
+    match self.checking {
+      some(c) -> q["fieldValidation"] = c.text()
+      none -> {}
+    }
+    q
+  }
+
+  // The selectors of a list or a watch.
+  fn selection(self) -> Map[String, String] {
+    var q: Map[String, String] = {}
+    if self.labels != "" {
+      q["labelSelector"] = self.labels
+    }
+    if self.fields != "" {
+      q["fieldSelector"] = self.fields
+    }
+    q
+  }
+
+  fn what(self, verb: String, name: String) -> String {
+    let where_ = self.place()
+    let part = self.part == "" ? "" : "/{self.part}"
+    "{verb} {self.kind.text()}{part}{name == "" ? "" : " {name}"}{where_ == "" ? "" : " in {where_}"}"
+  }
+
+  // ---------------------------------------------------------------- requests
+
+  fn get(self, name: String, namespace: String) -> String! {
+    let path = self.one(name, namespace)
+    let query: Map[String, String] = self.version == "" ? {} : {"resourceVersion": self.version}
+    self.cluster.ask(Ask(path: path, query: query, accept: self.accept(false), what: self.what("get", name))).body
+  }
+
+  // The form of an answer that's asked for.
+  fn accept(self, list: Bool) -> String {
+    let what = list ? "PartialObjectMetadataList" : "PartialObjectMetadata"
+    self.only_metadata ? "application/json;as={what};g=meta.k8s.io;v=v1" : "application/json"
+  }
+
+  // One page of the list.
+  fn page_of(self, count: Int, continue_: String) -> String! {
+    var q = self.selection()
+    if count > 0 {
+      q["limit"] = "{count}"
+    }
+    if continue_ != "" {
+      q["continue"] = continue_
+    } else if self.version != "" {
+      q["resourceVersion"] = self.version
+    }
+    self.cluster.ask(Ask(path: self.collection(self.place()), query: q, accept: self.accept(true), what: self.what("list", ""))).body
+  }
+
+  fn watch_path(self) -> String! {
+    self.collection(self.place())
+  }
+
+  fn create(self, body: String, namespace: String) -> String! {
+    let path = self.collection(self.home(namespace))
+    self.cluster.ask(Ask("POST", path, self.writing(), body, what: self.what("create", ""))).body
+  }
+
+  // `create` for a part of a resource: an eviction, a token.
+  fn create_part(self, name: String, body: String) -> String! {
+    self.cluster.ask(Ask("POST", self.one(name, ""), self.writing(), body, what: self.what("create", name))).body
+  }
+
+  fn replace(self, name: String, body: String, namespace: String) -> String! {
+    self.cluster.ask(Ask("PUT", self.one(name, namespace), self.writing(), body, what: self.what("update", name))).body
+  }
+
+  // `type`: which kind of patch, as a content type.
+  fn patch(self, name: String, body: String, type_: String, namespace: String) -> String! {
+    var q = self.writing()
+    if type_ == "application/apply-patch+yaml" {
+      if self.manager == "" {
+        q["fieldManager"] = self.cluster.agent_name()
+      }
+      if self.force {
+        q["force"] = "true"
+      }
+    }
+    self.cluster.ask(Ask("PATCH", self.one(name, namespace), q, body, type_, what: self.what("patch", name))).body
+  }
+
+  fn delete(self, name: String, how: Deleting) -> String! {
+    self.cluster.ask(Ask("DELETE", self.one(name, ""), {}, delete_options(self, how), what: self.what("delete", name))).body
+  }
+
+  // Deletes everything that the list would give.
+  fn delete_all(self, how: Deleting) -> String! {
+    let path = self.collection(self.home(""))
+    self.cluster.ask(Ask("DELETE", path, self.selection(), delete_options(self, how), what: self.what("deletecollection", ""))).body
+  }
+}
+
+// What a request to delete says.
+private fn delete_options(t: Target, how: Deleting) -> String {
+  let only = how.uid == "" and how.resource_version == "" ? none : some_preconditions(how)
+  let all = DeleteOptions(
+    gracePeriodSeconds: how.grace_seconds,
+    propagationPolicy: how.propagation,
+    preconditions: only,
+    dryRun: t.dry ? ["All"] : none,
+  )
+  tidy.tidy(json.encode(all), t.kind)
+}
+
+private fn some_preconditions(how: Deleting) -> Preconditions? {
+  Preconditions(how.uid == "" ? none : how.uid, how.resource_version == "" ? none : how.resource_version)
+}
+
+// ================================================================ names in addresses
+
+// A name as a step of an address. One that could lead elsewhere is refused, as
+// Kubernetes itself refuses it.
+fn segment(name: String, what: String) -> String! {
+  if name == "" {
+    return Invalid("the {what} is empty")
+  }
+  if name == "." or name == ".." or name.contains("/") or name.contains("%") {
+    return Invalid("the {what} \"{name}\" can't be one: it has a / or a %, or is only dots")
+  }
+  url.encode(name)
+}
+
+// ================================================================ selectors
+
+// "app=web,tier=front" for \{"app": "web", "tier": "front"\}. A name or a value that isn't
+// one for a label is refused: a comma in it would ask for something else.
+fn labels_text(labels: Map[String, String]) -> String! {
+  var parts: List[String] = []
+  for name in labels.keys() {
+    let value = labels[name] ?? ""
+    check_label(name, value)
+    parts.push("{name}={value}")
+  }
+  parts.join(",")
+}
+
+private fn check_label(name: String, value: String) -> ! {
+  if name == "" or not is_label(name, true) or not is_label(value, false) {
+    return Invalid("\"{name}={value}\" isn't a label: letters, digits, `-`, `_` and `.` (and one `/` in the name)")
+  }
+}
+
+private fn is_label(text: String, name: Bool) -> Bool {
+  for i in 0..text.len() {
+    let b = text.byte(i)
+    let letter = b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122
+    if not letter and b != 45 and b != 46 and b != 95 and not (name and b == 47) {
+      return false
+    }
+  }
+  true
+}
+
+// The text of a selector that a resource holds, like a deployment's: what
+// `labels` takes. An empty one matches everything.
+fn selector_text(s: LabelSelector) -> String! {
+  var parts: List[String] = []
+  if s.matchLabels.len() > 0 {
+    parts.push(labels_text(s.matchLabels))
+  }
+  for e in s.matchExpressions {
+    check_label(e.key, "")
+    for v in e.values {
+      check_label(e.key, v)
+    }
+    let list = e.values.join(",")
+    match e.operator {
+      some(SelectorOperatorIn) -> parts.push("{e.key} in ({list})")
+      some(SelectorOperatorNotIn) -> parts.push("{e.key} notin ({list})")
+      some(SelectorOperatorExists) -> parts.push(e.key)
+      some(SelectorOperatorDoesNotExist) -> parts.push("!{e.key}")
+      none -> return Invalid("the selector for {e.key} has no operator")
+    }
+  }
+  parts.join(",")
+}
+
+// Whether labels match a selector, without asking the cluster.
+fn selector_matches(s: LabelSelector, labels: Map[String, String]) -> Bool {
+  for name in s.matchLabels.keys() {
+    if not labels.has(name) or (labels[name] ?? "") != (s.matchLabels[name] ?? "") {
+      return false
+    }
+  }
+  for e in s.matchExpressions {
+    let has = labels.has(e.key)
+    let listed = has and e.values.contains(labels[e.key] ?? "")
+    let good = match e.operator {
+      some(SelectorOperatorIn) -> listed
+      some(SelectorOperatorNotIn) -> not listed
+      some(SelectorOperatorExists) -> has
+      some(SelectorOperatorDoesNotExist) -> not has
+      none -> false
+    }
+    if not good {
+      return false
+    }
+  }
+  true
+}

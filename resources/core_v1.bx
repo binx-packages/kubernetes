@@ -1,0 +1,1670 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import calls.api.{Api, Resource}
+import cluster.cluster.{Cluster}
+import resources.choices
+import resources.meta_v1
+import time
+
+type AWSElasticBlockStoreVolumeSource {
+  fsType: String? = none
+  partition: Int? = none
+  readOnly: Bool? = none
+  volumeID: String = ""
+}
+
+type Affinity {
+  nodeAffinity: NodeAffinity? = none
+  podAffinity: PodAffinity? = none
+  podAntiAffinity: PodAntiAffinity? = none
+}
+
+type AppArmorProfile {
+  localhostProfile: String? = none
+  type: choices.ProfileType? = none
+}
+
+type AttachedVolume {
+  devicePath: String = ""
+  name: String = ""
+}
+
+type AzureDiskVolumeSource {
+  cachingMode: String? = none
+  diskName: String = ""
+  diskURI: String = ""
+  fsType: String? = none
+  kind: String? = none
+  readOnly: Bool? = none
+}
+
+type AzureFilePersistentVolumeSource {
+  readOnly: Bool? = none
+  secretName: String = ""
+  secretNamespace: String? = none
+  shareName: String = ""
+}
+
+type AzureFileVolumeSource {
+  readOnly: Bool? = none
+  secretName: String = ""
+  shareName: String = ""
+}
+
+type CSIPersistentVolumeSource {
+  controllerExpandSecretRef: SecretReference? = none
+  controllerPublishSecretRef: SecretReference? = none
+  driver: String = ""
+  fsType: String? = none
+  nodeExpandSecretRef: SecretReference? = none
+  nodePublishSecretRef: SecretReference? = none
+  nodeStageSecretRef: SecretReference? = none
+  readOnly: Bool? = none
+  volumeAttributes: Map[String, String] = {}
+  volumeHandle: String = ""
+}
+
+type CSIVolumeSource {
+  driver: String = ""
+  fsType: String? = none
+  nodePublishSecretRef: LocalObjectReference? = none
+  readOnly: Bool? = none
+  volumeAttributes: Map[String, String] = {}
+}
+
+type Capabilities {
+  add: List[String] = []
+  drop: List[String] = []
+}
+
+type CephFSPersistentVolumeSource {
+  monitors: List[String] = []
+  path: String? = none
+  readOnly: Bool? = none
+  secretFile: String? = none
+  secretRef: SecretReference? = none
+  user: String? = none
+}
+
+type CephFSVolumeSource {
+  monitors: List[String] = []
+  path: String? = none
+  readOnly: Bool? = none
+  secretFile: String? = none
+  secretRef: LocalObjectReference? = none
+  user: String? = none
+}
+
+type CgroupOptions {
+  mountMode: String? = none
+}
+
+type CinderPersistentVolumeSource {
+  fsType: String? = none
+  readOnly: Bool? = none
+  secretRef: SecretReference? = none
+  volumeID: String = ""
+}
+
+type CinderVolumeSource {
+  fsType: String? = none
+  readOnly: Bool? = none
+  secretRef: LocalObjectReference? = none
+  volumeID: String = ""
+}
+
+type ClientIPConfig {
+  timeoutSeconds: Int? = none
+}
+
+type ClusterTrustBundleProjection {
+  labelSelector: meta_v1.LabelSelector? = none
+  name: String? = none
+  optional: Bool? = none
+  path: String = ""
+  signerName: String? = none
+  user: Int? = none
+}
+
+#[Resource(version: "v1", resource: "configmaps")]
+type ConfigMap {
+  binaryData: Map[String, String] = {}
+  data: Map[String, String] = {}
+  immutable: Bool? = none
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+}
+
+type ConfigMapEnvSource {
+  name: String? = none
+  optional: Bool? = none
+}
+
+type ConfigMapKeySelector {
+  key: String = ""
+  name: String? = none
+  optional: Bool? = none
+}
+
+type ConfigMapNodeConfigSource {
+  kubeletConfigKey: String = ""
+  name: String = ""
+  namespace: String = ""
+  resourceVersion: String? = none
+  uid: String? = none
+}
+
+type ConfigMapProjection {
+  items: List[KeyToPath] = []
+  name: String? = none
+  optional: Bool? = none
+}
+
+type ConfigMapVolumeSource {
+  defaultMode: Int? = none
+  defaultUser: Int? = none
+  items: List[KeyToPath] = []
+  name: String? = none
+  optional: Bool? = none
+}
+
+type Container {
+  args: List[String] = []
+  command: List[String] = []
+  env: List[EnvVar] = []
+  envFrom: List[EnvFromSource] = []
+  hostCgroupNamespace: Bool? = none
+  image: String? = none
+  imagePullPolicy: choices.PullPolicy? = none
+  lifecycle: Lifecycle? = none
+  livenessProbe: Probe? = none
+  name: String = ""
+  ports: List[ContainerPort] = []
+  readinessProbe: Probe? = none
+  resizePolicy: List[ContainerResizePolicy] = []
+  resources: ResourceRequirements? = none
+  restartPolicy: choices.RestartPolicy? = none
+  restartPolicyRules: List[ContainerRestartRule] = []
+  securityContext: SecurityContext? = none
+  startupProbe: Probe? = none
+  stdin: Bool? = none
+  stdinOnce: Bool? = none
+  terminationMessagePath: String? = none
+  terminationMessagePolicy: choices.TerminationMessagePolicy? = none
+  tty: Bool? = none
+  volumeDevices: List[VolumeDevice] = []
+  volumeMounts: List[VolumeMount] = []
+  workingDir: String? = none
+}
+
+type ContainerExtendedResourceRequest {
+  containerName: String = ""
+  requestName: String = ""
+  resourceName: String = ""
+}
+
+type ContainerImage {
+  names: List[String] = []
+  sizeBytes: Int? = none
+}
+
+type ContainerPort {
+  containerPort: Int = 0
+  hostIP: String? = none
+  hostPort: Int? = none
+  name: String? = none
+  protocol: choices.Protocol? = none
+}
+
+type ContainerResizePolicy {
+  resourceName: String = ""
+  restartPolicy: choices.ResizeRestart? = none
+}
+
+type ContainerRestartRule {
+  action: String = ""
+  exitCodes: ContainerRestartRuleOnExitCodes? = none
+}
+
+type ContainerRestartRuleOnExitCodes {
+  operator: String = ""
+  values: List[Int] = []
+}
+
+type ContainerState {
+  running: ContainerStateRunning? = none
+  terminated: ContainerStateTerminated? = none
+  waiting: ContainerStateWaiting? = none
+}
+
+type ContainerStateRunning {
+  startedAt: time.Time? = none
+}
+
+type ContainerStateTerminated {
+  containerID: String? = none
+  exitCode: Int = 0
+  finishedAt: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  signal: Int? = none
+  startedAt: time.Time? = none
+}
+
+type ContainerStateWaiting {
+  message: String? = none
+  reason: String? = none
+}
+
+type ContainerStatus {
+  allocatedResources: Map[String, String] = {}
+  allocatedResourcesStatus: List[ResourceStatus] = []
+  containerID: String? = none
+  image: String = ""
+  imageID: String = ""
+  lastState: ContainerState? = none
+  name: String = ""
+  ready: Bool = false
+  resources: ResourceRequirements? = none
+  restartCount: Int = 0
+  started: Bool? = none
+  state: ContainerState? = none
+  stopSignal: String? = none
+  user: ContainerUser? = none
+  volumeMounts: List[VolumeMountStatus] = []
+}
+
+type ContainerUser {
+  linux: LinuxContainerUser? = none
+}
+
+type DaemonEndpoint {
+  Port: Int = 0
+}
+
+type DownwardAPIProjection {
+  items: List[DownwardAPIVolumeFile] = []
+}
+
+type DownwardAPIVolumeFile {
+  fieldRef: ObjectFieldSelector? = none
+  mode: Int? = none
+  path: String = ""
+  resourceFieldRef: ResourceFieldSelector? = none
+  user: Int? = none
+}
+
+type DownwardAPIVolumeSource {
+  defaultMode: Int? = none
+  defaultUser: Int? = none
+  items: List[DownwardAPIVolumeFile] = []
+}
+
+type EmptyDirVolumeSource {
+  medium: String? = none
+  mode: Int? = none
+  sizeLimit: String? = none
+}
+
+type EndpointAddress {
+  hostname: String? = none
+  ip: String = ""
+  nodeName: String? = none
+  targetRef: ObjectReference? = none
+}
+
+type EndpointPort {
+  appProtocol: String? = none
+  name: String? = none
+  port: Int = 0
+  protocol: choices.Protocol? = none
+}
+
+type EndpointSubset {
+  addresses: List[EndpointAddress] = []
+  notReadyAddresses: List[EndpointAddress] = []
+  ports: List[EndpointPort] = []
+}
+
+#[Resource(version: "v1", resource: "endpoints")]
+type Endpoints {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  subsets: List[EndpointSubset] = []
+}
+
+type EnvFromSource {
+  configMapRef: ConfigMapEnvSource? = none
+  prefix: String? = none
+  secretRef: SecretEnvSource? = none
+}
+
+type EnvVar {
+  name: String = ""
+  value: String? = none
+  valueFrom: EnvVarSource? = none
+}
+
+type EnvVarSource {
+  configMapKeyRef: ConfigMapKeySelector? = none
+  fieldRef: ObjectFieldSelector? = none
+  fileKeyRef: FileKeySelector? = none
+  resourceFieldRef: ResourceFieldSelector? = none
+  secretKeyRef: SecretKeySelector? = none
+}
+
+type EphemeralContainer {
+  args: List[String] = []
+  command: List[String] = []
+  env: List[EnvVar] = []
+  envFrom: List[EnvFromSource] = []
+  hostCgroupNamespace: Bool? = none
+  image: String? = none
+  imagePullPolicy: choices.PullPolicy? = none
+  lifecycle: Lifecycle? = none
+  livenessProbe: Probe? = none
+  name: String = ""
+  ports: List[ContainerPort] = []
+  readinessProbe: Probe? = none
+  resizePolicy: List[ContainerResizePolicy] = []
+  resources: ResourceRequirements? = none
+  restartPolicy: choices.RestartPolicy? = none
+  restartPolicyRules: List[ContainerRestartRule] = []
+  securityContext: SecurityContext? = none
+  startupProbe: Probe? = none
+  stdin: Bool? = none
+  stdinOnce: Bool? = none
+  targetContainerName: String? = none
+  terminationMessagePath: String? = none
+  terminationMessagePolicy: choices.TerminationMessagePolicy? = none
+  tty: Bool? = none
+  volumeDevices: List[VolumeDevice] = []
+  volumeMounts: List[VolumeMount] = []
+  workingDir: String? = none
+}
+
+type EphemeralVolumeSource {
+  volumeClaimTemplate: PersistentVolumeClaimTemplate = PersistentVolumeClaimTemplate()
+}
+
+#[Resource(version: "v1", resource: "events", precise: [".eventTime", "series.lastObservedTime"])]
+type Event {
+  action: String? = none
+  count: Int? = none
+  eventTime: time.Time? = none
+  firstTimestamp: time.Time? = none
+  involvedObject: ObjectReference = ObjectReference()
+  lastTimestamp: time.Time? = none
+  message: String? = none
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  reason: String? = none
+  related: ObjectReference? = none
+  reportingComponent: String? = none
+  reportingInstance: String? = none
+  series: EventSeries? = none
+  source: EventSource? = none
+  type: choices.EventType? = none
+}
+
+type EventSeries {
+  count: Int? = none
+  lastObservedTime: time.Time? = none
+}
+
+type EventSource {
+  component: String? = none
+  host: String? = none
+}
+
+type EvictionResponder {
+  name: String = ""
+  priority: Int = 0
+}
+
+type ExecAction {
+  command: List[String] = []
+}
+
+type ExtraNodeAllocatableResource {
+  containerName: String = ""
+  limits: Map[String, String] = {}
+  requests: Map[String, String] = {}
+}
+
+type FCVolumeSource {
+  fsType: String? = none
+  lun: Int? = none
+  readOnly: Bool? = none
+  targetWWNs: List[String] = []
+  wwids: List[String] = []
+}
+
+type FileKeySelector {
+  key: String = ""
+  optional: Bool? = none
+  path: String = ""
+  volumeName: String = ""
+}
+
+type FlexPersistentVolumeSource {
+  driver: String = ""
+  fsType: String? = none
+  options: Map[String, String] = {}
+  readOnly: Bool? = none
+  secretRef: SecretReference? = none
+}
+
+type FlexVolumeSource {
+  driver: String = ""
+  fsType: String? = none
+  options: Map[String, String] = {}
+  readOnly: Bool? = none
+  secretRef: LocalObjectReference? = none
+}
+
+type FlockerVolumeSource {
+  datasetName: String? = none
+  datasetUUID: String? = none
+}
+
+type GCEPersistentDiskVolumeSource {
+  fsType: String? = none
+  partition: Int? = none
+  pdName: String = ""
+  readOnly: Bool? = none
+}
+
+type GRPCAction {
+  mode: String? = none
+  port: String = ""
+  service: String? = none
+}
+
+type GitRepoVolumeSource {
+  directory: String? = none
+  repository: String = ""
+  revision: String? = none
+}
+
+type GlusterfsPersistentVolumeSource {
+  endpoints: String = ""
+  endpointsNamespace: String? = none
+  path: String = ""
+  readOnly: Bool? = none
+}
+
+type GlusterfsVolumeSource {
+  endpoints: String = ""
+  path: String = ""
+  readOnly: Bool? = none
+}
+
+type HTTPGetAction {
+  host: String? = none
+  httpHeaders: List[HTTPHeader] = []
+  path: String? = none
+  port: String = ""
+  protocol: String? = none
+  scheme: choices.URIScheme? = none
+}
+
+type HTTPHeader {
+  name: String = ""
+  value: String = ""
+}
+
+type HostAlias {
+  hostnames: List[String] = []
+  ip: String = ""
+}
+
+type HostIP {
+  ip: String = ""
+}
+
+type HostPathVolumeSource {
+  path: String = ""
+  type: choices.HostPathType? = none
+}
+
+type ISCSIPersistentVolumeSource {
+  chapAuthDiscovery: Bool? = none
+  chapAuthSession: Bool? = none
+  fsType: String? = none
+  initiatorName: String? = none
+  iqn: String = ""
+  iscsiInterface: String? = none
+  lun: Int? = none
+  portals: List[String] = []
+  readOnly: Bool? = none
+  secretRef: SecretReference? = none
+  targetPortal: String = ""
+}
+
+type ISCSIVolumeSource {
+  chapAuthDiscovery: Bool? = none
+  chapAuthSession: Bool? = none
+  fsType: String? = none
+  initiatorName: String? = none
+  iqn: String = ""
+  iscsiInterface: String? = none
+  lun: Int? = none
+  portals: List[String] = []
+  readOnly: Bool? = none
+  secretRef: LocalObjectReference? = none
+  targetPortal: String = ""
+}
+
+type ImageVolumeSource {
+  pullPolicy: choices.PullPolicy? = none
+  reference: String? = none
+}
+
+type ImageVolumeStatus {
+  imageRef: String = ""
+}
+
+type KeyToPath {
+  key: String = ""
+  mode: Int? = none
+  path: String = ""
+  user: Int? = none
+}
+
+type Lifecycle {
+  postStart: LifecycleHandler? = none
+  preStop: LifecycleHandler? = none
+  stopSignal: String? = none
+}
+
+type LifecycleHandler {
+  exec: ExecAction? = none
+  httpGet: HTTPGetAction? = none
+  sleep: SleepAction? = none
+  tcpSocket: TCPSocketAction? = none
+}
+
+#[Resource(version: "v1", resource: "limitranges")]
+type LimitRange {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: LimitRangeSpec = LimitRangeSpec()
+}
+
+type LimitRangeItem {
+  default: Map[String, String] = {}
+  defaultRequest: Map[String, String] = {}
+  max: Map[String, String] = {}
+  maxLimitRequestRatio: Map[String, String] = {}
+  min: Map[String, String] = {}
+  type: choices.LimitType? = none
+}
+
+type LimitRangeSpec {
+  limits: List[LimitRangeItem] = []
+}
+
+type LinuxContainerUser {
+  gid: Int = 0
+  supplementalGroups: List[Int] = []
+  uid: Int = 0
+}
+
+type LoadBalancerIngress {
+  hostname: String? = none
+  ip: String? = none
+  ipMode: String? = none
+  ports: List[PortStatus] = []
+}
+
+type LoadBalancerStatus {
+  ingress: List[LoadBalancerIngress] = []
+}
+
+type LocalObjectReference {
+  name: String? = none
+}
+
+type LocalVolumeSource {
+  fsType: String? = none
+  path: String = ""
+}
+
+type ModifyVolumeStatus {
+  status: String? = none
+  targetVolumeAttributesClassName: String? = none
+}
+
+type NFSVolumeSource {
+  path: String = ""
+  readOnly: Bool? = none
+  server: String = ""
+}
+
+#[Resource(version: "v1", resource: "namespaces", namespaced: false)]
+type Namespace {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: NamespaceSpec = NamespaceSpec()
+  status: NamespaceStatus = NamespaceStatus()
+}
+
+type NamespaceCondition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type NamespaceSpec {
+  finalizers: List[String] = []
+}
+
+type NamespaceStatus {
+  conditions: List[NamespaceCondition] = []
+  phase: choices.NamespacePhase? = none
+}
+
+#[Resource(version: "v1", resource: "nodes", namespaced: false)]
+type Node {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: NodeSpec = NodeSpec()
+  status: NodeStatus = NodeStatus()
+}
+
+type NodeAddress {
+  address: String = ""
+  type: choices.NodeAddressType? = none
+}
+
+type NodeAffinity {
+  preferredDuringSchedulingIgnoredDuringExecution: List[PreferredSchedulingTerm] = []
+  requiredDuringSchedulingIgnoredDuringExecution: NodeSelector? = none
+}
+
+type NodeCondition {
+  lastHeartbeatTime: time.Time? = none
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type NodeConfigSource {
+  configMap: ConfigMapNodeConfigSource? = none
+}
+
+type NodeConfigStatus {
+  active: NodeConfigSource? = none
+  assigned: NodeConfigSource? = none
+  error: String? = none
+  lastKnownGood: NodeConfigSource? = none
+}
+
+type NodeDaemonEndpoints {
+  kubeletEndpoint: DaemonEndpoint? = none
+}
+
+type NodeFeatures {
+  supplementalGroupsPolicy: Bool? = none
+}
+
+type NodePodPreemptionPolicy {
+  disableResizePreemption: List[String] = []
+}
+
+type NodeRuntimeHandler {
+  features: NodeRuntimeHandlerFeatures? = none
+  name: String? = none
+}
+
+type NodeRuntimeHandlerFeatures {
+  cgroupNamespaces: Bool? = none
+  recursiveReadOnlyMounts: Bool? = none
+  userNamespaces: Bool? = none
+}
+
+type NodeSelector {
+  nodeSelectorTerms: List[NodeSelectorTerm] = []
+}
+
+type NodeSelectorRequirement {
+  key: String = ""
+  operator: choices.NodeSelectorOperator? = none
+  values: List[String] = []
+}
+
+type NodeSelectorTerm {
+  matchExpressions: List[NodeSelectorRequirement] = []
+  matchFields: List[NodeSelectorRequirement] = []
+}
+
+type NodeSpec {
+  configSource: NodeConfigSource? = none
+  externalID: String? = none
+  podCIDR: String? = none
+  podCIDRs: List[String] = []
+  podPreemptionPolicy: NodePodPreemptionPolicy? = none
+  providerID: String? = none
+  taints: List[Taint] = []
+  unschedulable: Bool? = none
+}
+
+type NodeStatus {
+  addresses: List[NodeAddress] = []
+  allocatable: Map[String, String] = {}
+  capacity: Map[String, String] = {}
+  conditions: List[NodeCondition] = []
+  config: NodeConfigStatus? = none
+  daemonEndpoints: NodeDaemonEndpoints? = none
+  declaredFeatures: List[String] = []
+  features: NodeFeatures? = none
+  images: List[ContainerImage] = []
+  nodeInfo: NodeSystemInfo? = none
+  phase: String? = none
+  runtimeHandlers: List[NodeRuntimeHandler] = []
+  volumesAttached: List[AttachedVolume] = []
+  volumesInUse: List[String] = []
+}
+
+type NodeSwapStatus {
+  capacity: Int? = none
+}
+
+type NodeSystemInfo {
+  architecture: String = ""
+  bootID: String = ""
+  containerRuntimeVersion: String = ""
+  kernelVersion: String = ""
+  kubeProxyVersion: String = ""
+  kubeletVersion: String = ""
+  machineID: String = ""
+  operatingSystem: String = ""
+  osImage: String = ""
+  runningInUserNamespace: Bool? = none
+  swap: NodeSwapStatus? = none
+  systemUUID: String = ""
+}
+
+type ObjectFieldSelector {
+  apiVersion: String? = none
+  fieldPath: String = ""
+}
+
+type ObjectReference {
+  apiVersion: String? = none
+  fieldPath: String? = none
+  kind: String? = none
+  name: String? = none
+  namespace: String? = none
+  resourceVersion: String? = none
+  uid: String? = none
+}
+
+#[Resource(version: "v1", resource: "persistentvolumes", namespaced: false)]
+type PersistentVolume {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: PersistentVolumeSpec = PersistentVolumeSpec()
+  status: PersistentVolumeStatus = PersistentVolumeStatus()
+}
+
+#[Resource(version: "v1", resource: "persistentvolumeclaims")]
+type PersistentVolumeClaim {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: PersistentVolumeClaimSpec = PersistentVolumeClaimSpec()
+  status: PersistentVolumeClaimStatus = PersistentVolumeClaimStatus()
+}
+
+type PersistentVolumeClaimCondition {
+  lastProbeTime: time.Time? = none
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type PersistentVolumeClaimSpec {
+  accessModes: List[choices.AccessMode] = []
+  dataSource: TypedLocalObjectReference? = none
+  dataSourceRef: TypedObjectReference? = none
+  resources: VolumeResourceRequirements? = none
+  selector: meta_v1.LabelSelector? = none
+  storageClassName: String? = none
+  volumeAttributesClassName: String? = none
+  volumeMode: choices.VolumeMode? = none
+  volumeName: String? = none
+}
+
+type PersistentVolumeClaimStatus {
+  accessModes: List[choices.AccessMode] = []
+  allocatedResourceStatuses: Map[String, String] = {}
+  allocatedResources: Map[String, String] = {}
+  capacity: Map[String, String] = {}
+  conditions: List[PersistentVolumeClaimCondition] = []
+  currentVolumeAttributesClassName: String? = none
+  healthStatus: VolumeHealthStatus? = none
+  modifyVolumeStatus: ModifyVolumeStatus? = none
+  phase: choices.ClaimPhase? = none
+}
+
+type PersistentVolumeClaimTemplate {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: PersistentVolumeClaimSpec = PersistentVolumeClaimSpec()
+}
+
+type PersistentVolumeClaimVolumeSource {
+  claimName: String = ""
+  readOnly: Bool? = none
+}
+
+type PersistentVolumeSpec {
+  accessModes: List[choices.AccessMode] = []
+  awsElasticBlockStore: AWSElasticBlockStoreVolumeSource? = none
+  azureDisk: AzureDiskVolumeSource? = none
+  azureFile: AzureFilePersistentVolumeSource? = none
+  capacity: Map[String, String] = {}
+  cephfs: CephFSPersistentVolumeSource? = none
+  cinder: CinderPersistentVolumeSource? = none
+  claimRef: ObjectReference? = none
+  csi: CSIPersistentVolumeSource? = none
+  fc: FCVolumeSource? = none
+  flexVolume: FlexPersistentVolumeSource? = none
+  flocker: FlockerVolumeSource? = none
+  gcePersistentDisk: GCEPersistentDiskVolumeSource? = none
+  glusterfs: GlusterfsPersistentVolumeSource? = none
+  hostPath: HostPathVolumeSource? = none
+  iscsi: ISCSIPersistentVolumeSource? = none
+  local: LocalVolumeSource? = none
+  mountOptions: List[String] = []
+  nfs: NFSVolumeSource? = none
+  nodeAffinity: VolumeNodeAffinity? = none
+  persistentVolumeReclaimPolicy: choices.ReclaimPolicy? = none
+  photonPersistentDisk: PhotonPersistentDiskVolumeSource? = none
+  portworxVolume: PortworxVolumeSource? = none
+  quobyte: QuobyteVolumeSource? = none
+  rbd: RBDPersistentVolumeSource? = none
+  scaleIO: ScaleIOPersistentVolumeSource? = none
+  storageClassName: String? = none
+  storageos: StorageOSPersistentVolumeSource? = none
+  volumeAttributesClassName: String? = none
+  volumeMode: choices.VolumeMode? = none
+  vsphereVolume: VsphereVirtualDiskVolumeSource? = none
+}
+
+type PersistentVolumeStatus {
+  lastPhaseTransitionTime: time.Time? = none
+  message: String? = none
+  phase: choices.VolumePhase? = none
+  reason: String? = none
+}
+
+type PhotonPersistentDiskVolumeSource {
+  fsType: String? = none
+  pdID: String = ""
+}
+
+#[Resource(version: "v1", resource: "pods", numbers: ["grpc.port", "httpGet.port", "tcpSocket.port"])]
+type Pod {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: PodSpec = PodSpec()
+  status: PodStatus = PodStatus()
+}
+
+type PodAffinity {
+  preferredDuringSchedulingIgnoredDuringExecution: List[WeightedPodAffinityTerm] = []
+  requiredDuringSchedulingIgnoredDuringExecution: List[PodAffinityTerm] = []
+}
+
+type PodAffinityTerm {
+  labelSelector: meta_v1.LabelSelector? = none
+  matchLabelKeys: List[String] = []
+  mismatchLabelKeys: List[String] = []
+  namespaceSelector: meta_v1.LabelSelector? = none
+  namespaces: List[String] = []
+  topologyKey: String = ""
+}
+
+type PodAntiAffinity {
+  preferredDuringSchedulingIgnoredDuringExecution: List[WeightedPodAffinityTerm] = []
+  requiredDuringSchedulingIgnoredDuringExecution: List[PodAffinityTerm] = []
+}
+
+type PodCertificateProjection {
+  certificateChainPath: String? = none
+  credentialBundlePath: String? = none
+  keyPath: String? = none
+  keyType: String = ""
+  maxExpirationSeconds: Int? = none
+  signerName: String = ""
+  user: Int? = none
+  userAnnotations: Map[String, String] = {}
+}
+
+type PodCondition {
+  lastProbeTime: time.Time? = none
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  observedGeneration: Int? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type PodDNSConfig {
+  nameservers: List[String] = []
+  options: List[PodDNSConfigOption] = []
+  searches: List[String] = []
+}
+
+type PodDNSConfigOption {
+  name: String? = none
+  value: String? = none
+}
+
+type PodExtendedResourceClaimStatus {
+  requestMappings: List[ContainerExtendedResourceRequest] = []
+  resourceClaimName: String = ""
+}
+
+type PodIP {
+  ip: String = ""
+}
+
+type PodOS {
+  name: String = ""
+}
+
+type PodReadinessGate {
+  conditionType: String = ""
+}
+
+type PodResourceClaim {
+  name: String = ""
+  resourceClaimName: String? = none
+  resourceClaimTemplateName: String? = none
+}
+
+type PodResourceClaimStatus {
+  name: String = ""
+  resourceClaimName: String? = none
+}
+
+type PodSchedulingGate {
+  name: String = ""
+}
+
+type PodSchedulingGroup {
+  podGroupName: String? = none
+}
+
+type PodSecurityContext {
+  appArmorProfile: AppArmorProfile? = none
+  fsGroup: Int? = none
+  fsGroupChangePolicy: choices.GroupChangePolicy? = none
+  runAsGroup: Int? = none
+  runAsNonRoot: Bool? = none
+  runAsUser: Int? = none
+  seLinuxChangePolicy: String? = none
+  seLinuxOptions: SELinuxOptions? = none
+  seccompProfile: SeccompProfile? = none
+  supplementalGroups: List[Int] = []
+  supplementalGroupsPolicy: choices.SupplementalGroups? = none
+  sysctls: List[Sysctl] = []
+  windowsOptions: WindowsSecurityContextOptions? = none
+}
+
+type PodSpec {
+  activeDeadlineSeconds: Int? = none
+  affinity: Affinity? = none
+  automountServiceAccountToken: Bool? = none
+  containers: List[Container] = []
+  dnsConfig: PodDNSConfig? = none
+  dnsPolicy: choices.DNSPolicy? = none
+  enableServiceLinks: Bool? = none
+  ephemeralContainers: List[EphemeralContainer] = []
+  evictionResponders: List[EvictionResponder] = []
+  hostAliases: List[HostAlias] = []
+  hostIPC: Bool? = none
+  hostNetwork: Bool? = none
+  hostPID: Bool? = none
+  hostUsers: Bool? = none
+  hostname: String? = none
+  hostnameOverride: String? = none
+  imagePullSecrets: List[LocalObjectReference] = []
+  initContainers: List[Container] = []
+  nodeName: String? = none
+  nodeSelector: Map[String, String] = {}
+  os: PodOS? = none
+  overhead: Map[String, String] = {}
+  podNetwork: String? = none
+  preemptionPolicy: choices.PreemptionPolicy? = none
+  priority: Int? = none
+  priorityClassName: String? = none
+  readinessGates: List[PodReadinessGate] = []
+  resourceClaims: List[PodResourceClaim] = []
+  resources: ResourceRequirements? = none
+  restartPolicy: choices.RestartPolicy? = none
+  runtimeClassName: String? = none
+  schedulerName: String? = none
+  schedulingGates: List[PodSchedulingGate] = []
+  schedulingGroup: PodSchedulingGroup? = none
+  securityContext: PodSecurityContext? = none
+  serviceAccount: String? = none
+  serviceAccountName: String? = none
+  setHostnameAsFQDN: Bool? = none
+  shareProcessNamespace: Bool? = none
+  subdomain: String? = none
+  terminationGracePeriodSeconds: Int? = none
+  tolerations: List[Toleration] = []
+  topologySpreadConstraints: List[TopologySpreadConstraint] = []
+  volumes: List[Volume] = []
+}
+
+type PodStatus {
+  allocatedResources: Map[String, String] = {}
+  conditions: List[PodCondition] = []
+  containerStatuses: List[ContainerStatus] = []
+  ephemeralContainerStatuses: List[ContainerStatus] = []
+  extendedResourceClaimStatus: PodExtendedResourceClaimStatus? = none
+  extraNodeAllocatableResources: List[ExtraNodeAllocatableResource] = []
+  hostIP: String? = none
+  hostIPs: List[HostIP] = []
+  initContainerStatuses: List[ContainerStatus] = []
+  message: String? = none
+  nominatedNodeName: String? = none
+  observedGeneration: Int? = none
+  phase: choices.PodPhase? = none
+  podIP: String? = none
+  podIPs: List[PodIP] = []
+  qosClass: choices.PodQOSClass? = none
+  reason: String? = none
+  resize: String? = none
+  resourceClaimStatuses: List[PodResourceClaimStatus] = []
+  resources: ResourceRequirements? = none
+  startTime: time.Time? = none
+  volumeStatuses: List[PodVolumeStatus] = []
+}
+
+type PodTemplateSpec {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: PodSpec = PodSpec()
+}
+
+type PodVolumeStatus {
+  healthStatus: VolumeHealthStatus? = none
+  hostPhase: String? = none
+  name: String = ""
+}
+
+type PortStatus {
+  error: String? = none
+  port: Int = 0
+  protocol: choices.Protocol? = none
+}
+
+type PortworxVolumeSource {
+  fsType: String? = none
+  readOnly: Bool? = none
+  volumeID: String = ""
+}
+
+type PreferredSchedulingTerm {
+  preference: NodeSelectorTerm = NodeSelectorTerm()
+  weight: Int = 0
+}
+
+type Probe {
+  exec: ExecAction? = none
+  failureThreshold: Int? = none
+  grpc: GRPCAction? = none
+  httpGet: HTTPGetAction? = none
+  initialDelaySeconds: Int? = none
+  periodSeconds: Int? = none
+  successThreshold: Int? = none
+  tcpSocket: TCPSocketAction? = none
+  terminationGracePeriodSeconds: Int? = none
+  timeoutSeconds: Int? = none
+}
+
+type ProjectedVolumeSource {
+  defaultMode: Int? = none
+  defaultUser: Int? = none
+  sources: List[VolumeProjection] = []
+}
+
+type QuobyteVolumeSource {
+  group: String? = none
+  readOnly: Bool? = none
+  registry: String = ""
+  tenant: String? = none
+  user: String? = none
+  volume: String = ""
+}
+
+type RBDPersistentVolumeSource {
+  fsType: String? = none
+  image: String = ""
+  keyring: String? = none
+  monitors: List[String] = []
+  pool: String? = none
+  readOnly: Bool? = none
+  secretRef: SecretReference? = none
+  user: String? = none
+}
+
+type RBDVolumeSource {
+  fsType: String? = none
+  image: String = ""
+  keyring: String? = none
+  monitors: List[String] = []
+  pool: String? = none
+  readOnly: Bool? = none
+  secretRef: LocalObjectReference? = none
+  user: String? = none
+}
+
+#[Resource(version: "v1", resource: "replicationcontrollers", numbers: ["grpc.port", "httpGet.port", "tcpSocket.port"])]
+type ReplicationController {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: ReplicationControllerSpec = ReplicationControllerSpec()
+  status: ReplicationControllerStatus = ReplicationControllerStatus()
+}
+
+type ReplicationControllerCondition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type ReplicationControllerSpec {
+  minReadySeconds: Int? = none
+  replicas: Int? = none
+  selector: Map[String, String] = {}
+  template: PodTemplateSpec? = none
+}
+
+type ReplicationControllerStatus {
+  availableReplicas: Int? = none
+  conditions: List[ReplicationControllerCondition] = []
+  fullyLabeledReplicas: Int? = none
+  observedGeneration: Int? = none
+  readyReplicas: Int? = none
+  replicas: Int = 0
+}
+
+type ResourceClaim {
+  name: String = ""
+  request: String? = none
+}
+
+type ResourceFieldSelector {
+  containerName: String? = none
+  divisor: String? = none
+  resource: String = ""
+}
+
+type ResourceHealth {
+  health: String? = none
+  message: String? = none
+  resourceID: String = ""
+}
+
+#[Resource(version: "v1", resource: "resourcequotas")]
+type ResourceQuota {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: ResourceQuotaSpec = ResourceQuotaSpec()
+  status: ResourceQuotaStatus = ResourceQuotaStatus()
+}
+
+type ResourceQuotaSpec {
+  hard: Map[String, String] = {}
+  scopeSelector: ScopeSelector? = none
+  scopes: List[choices.QuotaScope] = []
+}
+
+type ResourceQuotaStatus {
+  hard: Map[String, String] = {}
+  used: Map[String, String] = {}
+}
+
+type ResourceRequirements {
+  claims: List[ResourceClaim] = []
+  limits: Map[String, String] = {}
+  requests: Map[String, String] = {}
+}
+
+type ResourceStatus {
+  name: String = ""
+  resources: List[ResourceHealth] = []
+}
+
+type SELinuxOptions {
+  level: String? = none
+  role: String? = none
+  type: String? = none
+  user: String? = none
+}
+
+type ScaleIOPersistentVolumeSource {
+  fsType: String? = none
+  gateway: String = ""
+  protectionDomain: String? = none
+  readOnly: Bool? = none
+  secretRef: SecretReference? = none
+  sslEnabled: Bool? = none
+  storageMode: String? = none
+  storagePool: String? = none
+  system: String = ""
+  volumeName: String = ""
+}
+
+type ScaleIOVolumeSource {
+  fsType: String? = none
+  gateway: String = ""
+  protectionDomain: String? = none
+  readOnly: Bool? = none
+  secretRef: LocalObjectReference? = none
+  sslEnabled: Bool? = none
+  storageMode: String? = none
+  storagePool: String? = none
+  system: String = ""
+  volumeName: String = ""
+}
+
+type ScopeSelector {
+  matchExpressions: List[ScopedResourceSelectorRequirement] = []
+}
+
+type ScopedResourceSelectorRequirement {
+  operator: choices.SelectorOperator? = none
+  scopeName: choices.QuotaScope? = none
+  values: List[String] = []
+}
+
+type SeccompProfile {
+  localhostProfile: String? = none
+  oci: SecurityProfileOCI? = none
+  type: choices.ProfileType? = none
+}
+
+#[Resource(version: "v1", resource: "secrets")]
+type Secret {
+  #[Sensitive]
+  data: Map[String, String] = {}
+  immutable: Bool? = none
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  #[Sensitive]
+  stringData: Map[String, String] = {}
+  type: String? = none
+}
+
+type SecretEnvSource {
+  name: String? = none
+  optional: Bool? = none
+}
+
+type SecretKeySelector {
+  key: String = ""
+  name: String? = none
+  optional: Bool? = none
+}
+
+type SecretProjection {
+  items: List[KeyToPath] = []
+  name: String? = none
+  optional: Bool? = none
+}
+
+type SecretReference {
+  name: String? = none
+  namespace: String? = none
+}
+
+type SecretVolumeSource {
+  defaultMode: Int? = none
+  defaultUser: Int? = none
+  items: List[KeyToPath] = []
+  optional: Bool? = none
+  secretName: String? = none
+}
+
+type SecurityContext {
+  allowPrivilegeEscalation: Bool? = none
+  appArmorProfile: AppArmorProfile? = none
+  capabilities: Capabilities? = none
+  cgroupOptions: CgroupOptions? = none
+  privileged: Bool? = none
+  procMount: choices.ProcMount? = none
+  readOnlyRootFilesystem: Bool? = none
+  runAsGroup: Int? = none
+  runAsNonRoot: Bool? = none
+  runAsUser: Int? = none
+  seLinuxOptions: SELinuxOptions? = none
+  seccompProfile: SeccompProfile? = none
+  windowsOptions: WindowsSecurityContextOptions? = none
+}
+
+type SecurityProfileOCI {
+  baseProfile: SecurityProfileOCIBase? = none
+  ref: String = ""
+}
+
+type SecurityProfileOCIBase {
+  localhostProfile: String? = none
+  type: String = ""
+}
+
+#[Resource(version: "v1", resource: "services", numbers: ["ports.targetPort"])]
+type Service {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: ServiceSpec = ServiceSpec()
+  status: ServiceStatus = ServiceStatus()
+}
+
+#[Resource(version: "v1", resource: "serviceaccounts")]
+type ServiceAccount {
+  automountServiceAccountToken: Bool? = none
+  imagePullSecrets: List[LocalObjectReference] = []
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  secrets: List[ObjectReference] = []
+}
+
+type ServiceAccountTokenProjection {
+  audience: String? = none
+  expirationSeconds: Int? = none
+  path: String = ""
+  user: Int? = none
+}
+
+type ServicePort {
+  appProtocol: String? = none
+  name: String? = none
+  nodePort: Int? = none
+  port: Int = 0
+  protocol: choices.Protocol? = none
+  targetPort: String? = none
+}
+
+type ServiceSpec {
+  allocateLoadBalancerNodePorts: Bool? = none
+  clusterIP: String? = none
+  clusterIPs: List[String] = []
+  externalIPs: List[String] = []
+  externalName: String? = none
+  externalTrafficPolicy: choices.TrafficPolicy? = none
+  healthCheckNodePort: Int? = none
+  internalTrafficPolicy: choices.TrafficPolicy? = none
+  ipFamilies: List[choices.IPFamily] = []
+  ipFamilyPolicy: choices.IPFamilyPolicy? = none
+  loadBalancerClass: String? = none
+  loadBalancerIP: String? = none
+  loadBalancerSourceRanges: List[String] = []
+  ports: List[ServicePort] = []
+  publishNotReadyAddresses: Bool? = none
+  selector: Map[String, String] = {}
+  sessionAffinity: choices.SessionAffinity? = none
+  sessionAffinityConfig: SessionAffinityConfig? = none
+  trafficDistribution: String? = none
+  type: choices.ServiceType? = none
+}
+
+type ServiceStatus {
+  conditions: List[meta_v1.Condition] = []
+  loadBalancer: LoadBalancerStatus? = none
+}
+
+type SessionAffinityConfig {
+  clientIP: ClientIPConfig? = none
+}
+
+type SleepAction {
+  seconds: Int = 0
+}
+
+type StorageOSPersistentVolumeSource {
+  fsType: String? = none
+  readOnly: Bool? = none
+  secretRef: ObjectReference? = none
+  volumeName: String = ""
+  volumeNamespace: String? = none
+}
+
+type StorageOSVolumeSource {
+  fsType: String? = none
+  readOnly: Bool? = none
+  secretRef: LocalObjectReference? = none
+  volumeName: String = ""
+  volumeNamespace: String? = none
+}
+
+type Sysctl {
+  name: String = ""
+  value: String = ""
+}
+
+type TCPSocketAction {
+  host: String? = none
+  port: String = ""
+}
+
+type Taint {
+  effect: choices.TaintEffect? = none
+  key: String = ""
+  timeAdded: time.Time? = none
+  value: String? = none
+}
+
+type Toleration {
+  effect: choices.TaintEffect? = none
+  key: String? = none
+  operator: choices.TolerationOperator? = none
+  tolerationSeconds: Int? = none
+  value: String? = none
+}
+
+type TopologySelectorLabelRequirement {
+  key: String = ""
+  values: List[String] = []
+}
+
+type TopologySelectorTerm {
+  matchLabelExpressions: List[TopologySelectorLabelRequirement] = []
+}
+
+type TopologySpreadConstraint {
+  labelSelector: meta_v1.LabelSelector? = none
+  matchLabelKeys: List[String] = []
+  maxSkew: Int = 0
+  minDomains: Int? = none
+  nodeAffinityPolicy: choices.NodeInclusion? = none
+  nodeTaintsPolicy: choices.NodeInclusion? = none
+  topologyKey: String = ""
+  whenUnsatisfiable: choices.UnsatisfiableAction? = none
+}
+
+type TypedLocalObjectReference {
+  apiGroup: String? = none
+  kind: String = ""
+  name: String = ""
+}
+
+type TypedObjectReference {
+  apiGroup: String? = none
+  kind: String = ""
+  name: String = ""
+  namespace: String? = none
+}
+
+type Volume {
+  awsElasticBlockStore: AWSElasticBlockStoreVolumeSource? = none
+  azureDisk: AzureDiskVolumeSource? = none
+  azureFile: AzureFileVolumeSource? = none
+  cephfs: CephFSVolumeSource? = none
+  cinder: CinderVolumeSource? = none
+  configMap: ConfigMapVolumeSource? = none
+  csi: CSIVolumeSource? = none
+  downwardAPI: DownwardAPIVolumeSource? = none
+  emptyDir: EmptyDirVolumeSource? = none
+  ephemeral: EphemeralVolumeSource? = none
+  fc: FCVolumeSource? = none
+  flexVolume: FlexVolumeSource? = none
+  flocker: FlockerVolumeSource? = none
+  gcePersistentDisk: GCEPersistentDiskVolumeSource? = none
+  gitRepo: GitRepoVolumeSource? = none
+  glusterfs: GlusterfsVolumeSource? = none
+  hostPath: HostPathVolumeSource? = none
+  image: ImageVolumeSource? = none
+  iscsi: ISCSIVolumeSource? = none
+  name: String = ""
+  nfs: NFSVolumeSource? = none
+  persistentVolumeClaim: PersistentVolumeClaimVolumeSource? = none
+  photonPersistentDisk: PhotonPersistentDiskVolumeSource? = none
+  portworxVolume: PortworxVolumeSource? = none
+  projected: ProjectedVolumeSource? = none
+  quobyte: QuobyteVolumeSource? = none
+  rbd: RBDVolumeSource? = none
+  scaleIO: ScaleIOVolumeSource? = none
+  secret: SecretVolumeSource? = none
+  storageos: StorageOSVolumeSource? = none
+  vsphereVolume: VsphereVirtualDiskVolumeSource? = none
+}
+
+type VolumeDevice {
+  devicePath: String = ""
+  name: String = ""
+}
+
+type VolumeHealthCondition {
+  message: String? = none
+  reason: String = ""
+  status: String = ""
+}
+
+type VolumeHealthStatus {
+  healthConditions: List[VolumeHealthCondition] = []
+  lastTransitionTime: time.Time? = none
+}
+
+type VolumeMount {
+  bindMountOptions: List[String] = []
+  mountPath: String = ""
+  mountPropagation: choices.MountPropagation? = none
+  name: String = ""
+  readOnly: Bool? = none
+  recursiveReadOnly: String? = none
+  subPath: String? = none
+  subPathExpr: String? = none
+}
+
+type VolumeMountStatus {
+  mountPath: String = ""
+  name: String = ""
+  readOnly: Bool? = none
+  recursiveReadOnly: String? = none
+  volumeStatus: VolumeStatus? = none
+}
+
+type VolumeNodeAffinity {
+  required: NodeSelector = NodeSelector()
+}
+
+type VolumeProjection {
+  clusterTrustBundle: ClusterTrustBundleProjection? = none
+  configMap: ConfigMapProjection? = none
+  downwardAPI: DownwardAPIProjection? = none
+  podCertificate: PodCertificateProjection? = none
+  secret: SecretProjection? = none
+  serviceAccountToken: ServiceAccountTokenProjection? = none
+}
+
+type VolumeResourceRequirements {
+  limits: Map[String, String] = {}
+  requests: Map[String, String] = {}
+}
+
+type VolumeStatus {
+  image: ImageVolumeStatus? = none
+}
+
+type VsphereVirtualDiskVolumeSource {
+  fsType: String? = none
+  storagePolicyID: String? = none
+  storagePolicyName: String? = none
+  volumePath: String = ""
+}
+
+type WeightedPodAffinityTerm {
+  podAffinityTerm: PodAffinityTerm = PodAffinityTerm()
+  weight: Int = 0
+}
+
+type WindowsSecurityContextOptions {
+  gmsaCredentialSpec: String? = none
+  gmsaCredentialSpecName: String? = none
+  hostProcess: Bool? = none
+  runAsUserName: String? = none
+}
+
+extend Cluster {
+  fn config_maps(self) -> Api[ConfigMap] {
+    ConfigMap.on(self)
+  }
+
+  fn endpoints(self) -> Api[Endpoints] {
+    Endpoints.on(self)
+  }
+
+  fn events(self) -> Api[Event] {
+    Event.on(self)
+  }
+
+  fn limit_ranges(self) -> Api[LimitRange] {
+    LimitRange.on(self)
+  }
+
+  fn namespaces(self) -> Api[Namespace] {
+    Namespace.on(self)
+  }
+
+  fn nodes(self) -> Api[Node] {
+    Node.on(self)
+  }
+
+  fn persistent_volumes(self) -> Api[PersistentVolume] {
+    PersistentVolume.on(self)
+  }
+
+  fn persistent_volume_claims(self) -> Api[PersistentVolumeClaim] {
+    PersistentVolumeClaim.on(self)
+  }
+
+  fn pods(self) -> Api[Pod] {
+    Pod.on(self)
+  }
+
+  fn replication_controllers(self) -> Api[ReplicationController] {
+    ReplicationController.on(self)
+  }
+
+  fn resource_quotas(self) -> Api[ResourceQuota] {
+    ResourceQuota.on(self)
+  }
+
+  fn secrets(self) -> Api[Secret] {
+    Secret.on(self)
+  }
+
+  fn services(self) -> Api[Service] {
+    Service.on(self)
+  }
+
+  fn service_accounts(self) -> Api[ServiceAccount] {
+    ServiceAccount.on(self)
+  }
+}

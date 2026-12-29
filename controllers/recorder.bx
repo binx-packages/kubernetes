@@ -1,0 +1,79 @@
+/*
+  controllers/recorder.bx: telling people what a program did, beside the resource that
+  it's about: what `kubectl describe` shows under Events.
+*/
+
+import cluster.cluster.{Cluster}
+import crypto
+import resources.choices.{EventType}
+import resources.core_v1.{Event, EventSource, ObjectReference}
+import resources.meta_v1.{ObjectMeta}
+import shared
+import time
+
+private type Told {
+  name: String
+  namespace: String
+  count: Int
+}
+
+type Recorder {
+  private cluster: Cluster
+  // The name of the program that tells.
+  private who: String
+  // What was said already, so that it's counted and not said again.
+  private told: shared.Table[String, Told]
+
+  /*
+    Tells something about a resource: `api.reference(pod)` says which. `reason` is one
+    word, for programs ("Opened"), and `message` is for people. The same again within
+    ten minutes adds one to its count.
+  */
+  fn tell(self, about: ObjectReference, type_: EventType, reason: String, message: String) -> ! {
+    let place = (about.namespace ?? "") ?: "default"
+    let key = "{place}/{about.kind ?? ""}/{about.name ?? ""}/{about.uid ?? ""}/{type_}/{reason}/{message}"
+    let events = Event.on(self.cluster).in_namespace(place)
+    let now = time.now()
+    match self.told.get(key) {
+      some(before) -> {
+        let count = before.count + 1
+        let change = "\{\"count\":{count},\"lastTimestamp\":\"{whole_seconds(now)}\"\}"
+        let done: Event! = events.patch(before.name, "application/merge-patch+json", change)
+        match done {
+          ok(_) -> {
+            self.told.put_for(key, Told(before.name, place, count), 600_000)
+            return
+          }
+          // Events go away after an hour: a new one then.
+          err(NotFound) -> {}
+          err(e) -> return e
+        }
+      }
+      none -> {}
+    }
+
+    let name = "{about.name ?? "event"}.{crypto.random_bytes(8).hex()}"
+    let made = events.create(Event(
+      metadata: ObjectMeta(name: name, namespace: place),
+      involvedObject: about,
+      type: type_,
+      reason: reason,
+      message: message,
+      source: EventSource(self.who),
+      reportingComponent: self.who,
+      firstTimestamp: now,
+      lastTimestamp: now,
+      count: 1,
+    ))
+    self.told.put_for(key, Told(made.metadata.name, place, 1), 600_000)
+  }
+}
+
+private fn whole_seconds(t: time.Time) -> String {
+  "{t.iso().slice(0, 19)}Z"
+}
+
+fn recorder(cluster: Cluster, who: String) -> Recorder {
+  let told: shared.Table[String, Told] = shared.table()
+  Recorder(cluster, who, told)
+}

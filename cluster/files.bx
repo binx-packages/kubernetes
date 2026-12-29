@@ -1,0 +1,21 @@
+/*
+  cluster/files.bx: files of the program's own, for what comes as text and has to be a
+  file: certificates and their keys. The folder is private, and goes with the program.
+*/
+
+import crypto
+import fs
+
+// The path of a file with this text, that only this user can read.
+fn secret_file(text: String) -> String! {
+  let path = "{fs.temp_dir()}/kubernetes-{crypto.sha256(text.to_bytes()).hex()}.pem"
+  if not fs.exists(path) {
+    // Written beside it first: another process never finds half of it.
+    let beside = "{path}.{crypto.random_bytes(8).hex()}"
+    fs.write(beside, "")
+    fs.set_permissions(beside, "600")
+    fs.write(beside, text)
+    fs.rename(beside, path)
+  }
+  path
+}

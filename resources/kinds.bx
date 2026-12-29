@@ -1,0 +1,48 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import calls.kind.{Kind}
+
+// The kinds with a type in this package.
+fn known() -> List[Kind] {
+  [
+    Kind("", "v1", "Pod", "pods", true),
+    Kind("", "v1", "Service", "services", true),
+    Kind("", "v1", "ConfigMap", "configmaps", true),
+    Kind("", "v1", "Secret", "secrets", true),
+    Kind("", "v1", "Namespace", "namespaces", false),
+    Kind("", "v1", "Node", "nodes", false),
+    Kind("", "v1", "Event", "events", true),
+    Kind("", "v1", "PersistentVolume", "persistentvolumes", false),
+    Kind("", "v1", "PersistentVolumeClaim", "persistentvolumeclaims", true),
+    Kind("", "v1", "ServiceAccount", "serviceaccounts", true),
+    Kind("", "v1", "ReplicationController", "replicationcontrollers", true),
+    Kind("", "v1", "Endpoints", "endpoints", true),
+    Kind("", "v1", "LimitRange", "limitranges", true),
+    Kind("", "v1", "ResourceQuota", "resourcequotas", true),
+    Kind("apps", "v1", "Deployment", "deployments", true),
+    Kind("apps", "v1", "StatefulSet", "statefulsets", true),
+    Kind("apps", "v1", "DaemonSet", "daemonsets", true),
+    Kind("apps", "v1", "ReplicaSet", "replicasets", true),
+    Kind("autoscaling", "v2", "HorizontalPodAutoscaler", "horizontalpodautoscalers", true),
+    Kind("batch", "v1", "Job", "jobs", true),
+    Kind("batch", "v1", "CronJob", "cronjobs", true),
+    Kind("certificates.k8s.io", "v1", "CertificateSigningRequest", "certificatesigningrequests", false),
+    Kind("coordination.k8s.io", "v1", "Lease", "leases", true),
+    Kind("discovery.k8s.io", "v1", "EndpointSlice", "endpointslices", true),
+    Kind("networking.k8s.io", "v1", "Ingress", "ingresses", true),
+    Kind("networking.k8s.io", "v1", "IngressClass", "ingressclasses", false),
+    Kind("networking.k8s.io", "v1", "NetworkPolicy", "networkpolicies", true),
+    Kind("policy", "v1", "PodDisruptionBudget", "poddisruptionbudgets", true),
+    Kind("rbac.authorization.k8s.io", "v1", "Role", "roles", true),
+    Kind("rbac.authorization.k8s.io", "v1", "RoleBinding", "rolebindings", true),
+    Kind("rbac.authorization.k8s.io", "v1", "ClusterRole", "clusterroles", false),
+    Kind("rbac.authorization.k8s.io", "v1", "ClusterRoleBinding", "clusterrolebindings", false),
+    Kind("scheduling.k8s.io", "v1", "PriorityClass", "priorityclasses", false),
+    Kind("storage.k8s.io", "v1", "StorageClass", "storageclasses", false),
+  ]
+}

@@ -1,0 +1,81 @@
+import calls.kind.{Kind}
+import calls.target.{Deleting, Target}
+import cluster.cluster
+import json
+import resources.meta_v1.{LabelSelector, LabelSelectorRequirement}
+
+fn pods() -> Target! {
+  Target(cluster.at("https://203.0.113.7"), Kind(kind: "Pod", resource: "pods"))
+}
+
+fn why(got: String!) -> String {
+  match got {
+    ok(v) -> v
+    err(e) -> e.message
+  }
+}
+
+fn test_where_a_resource_is() -> ! {
+  var t = pods()
+  assert_eq(t.one("web", ""), "/api/v1/namespaces/default/pods/web")
+  assert_eq(t.one("web", "montreal"), "/api/v1/namespaces/montreal/pods/web")
+  t.namespace = "laval"
+  t.part = "status"
+  assert_eq(t.one("web", ""), "/api/v1/namespaces/laval/pods/web/status")
+  assert_eq(t.watch_path(), "/api/v1/namespaces/laval/pods")
+  t.namespace = ""
+  assert_eq(t.watch_path(), "/api/v1/pods")
+  assert_eq(why(t.one("web", "")), "which namespace? Pod is in one: say it with in_namespace")
+
+  t.kind = Kind("rbac.authorization.k8s.io", "v1", "ClusterRole", "clusterroles", false)
+  t.part = ""
+  assert_eq(t.one("admin", "ignored"), "/apis/rbac.authorization.k8s.io/v1/clusterroles/admin")
+  assert_eq(t.what("get", "admin"), "get clusterroles.rbac.authorization.k8s.io admin")
+}
+
+fn test_a_name_leads_nowhere_else() -> ! {
+  let t = pods()
+  for name in ["../secrets/x", "a/b", "..", ".", "a%2fb"] {
+    assert(why(t.one(name, "")).starts_with("the name \"{name}\" can't be one"))
+    assert(why(t.one("web", name)).starts_with("the namespace \"{name}\" can't be one"))
+  }
+  assert_eq(why(t.one("", "")), "the name is empty")
+  assert_eq(t.one("a?b#c d", ""), "/api/v1/namespaces/default/pods/a%3Fb%23c%20d")
+}
+
+fn test_how_something_is_deleted() -> ! {
+  var t = pods()
+  assert_eq(target.delete_options(t, Deleting()), '{"apiVersion":"v1","kind":"DeleteOptions"}')
+  t.dry = true
+  assert_eq(target.delete_options(t, Deleting(0, "Foreground", "u1", "7")), '{"apiVersion":"v1","kind":"DeleteOptions","gracePeriodSeconds":0,"propagationPolicy":"Foreground","preconditions":{"uid":"u1","resourceVersion":"7"},"dryRun":["All"]}')
+  assert(target.delete_options(t, Deleting(uid: "u1")).contains('"preconditions":{"uid":"u1"}'))
+}
+
+// ================================================================ selectors
+
+fn test_labels_as_a_text() -> ! {
+  assert_eq(target.labels_text({"app": "web", "example.com/tier": "front_1.a-b"}), "app=web,example.com/tier=front_1.a-b")
+  assert_eq(target.labels_text({}), "")
+  for labels in [{"app": "web,secret=1"}, {"a b": "x"}, {"": "x"}, {"app": "a/b"}] {
+    assert(why(target.labels_text(labels)).contains("isn't a label"))
+  }
+}
+
+fn rule(key: String, operator: String, values: List[String]) -> LabelSelectorRequirement {
+  json.decode("\{\"key\":\"{key}\",\"operator\":\"{operator}\",\"values\":{json.encode(values)}\}") ?? LabelSelectorRequirement(key: key)
+}
+
+fn test_a_selector_of_a_resource() -> ! {
+  let s = LabelSelector([rule("tier", "In", ["a", "b"]), rule("old", "NotIn", ["yes"]), rule("app", "Exists", []), rule("gone", "DoesNotExist", [])], {"app": "web"})
+  assert_eq(target.selector_text(s), "app=web,tier in (a,b),old notin (yes),app,!gone")
+  assert(target.selector_matches(s, {"app": "web", "tier": "a"}))
+  for labels in [{"app": "web"}, {"app": "api", "tier": "a"}, {"tier": "a"}, {"app": "web", "tier": "a", "old": "yes"}, {"app": "web", "tier": "a", "gone": "x"}] {
+    assert(not target.selector_matches(s, labels))
+  }
+
+  let unknown = LabelSelector([rule("a", "Sometimes", [])])
+  assert_eq(why(target.selector_text(unknown)), "the selector for a has no operator")
+  assert(not target.selector_matches(unknown, {"a": "b"}))
+  assert(why(target.selector_text(LabelSelector([rule("a", "In", ["x,y"])]))).contains("isn't a label"))
+  assert_eq(target.selector_text(LabelSelector()), "")
+}

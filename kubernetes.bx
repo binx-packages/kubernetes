@@ -1,0 +1,60 @@
+/*
+  kubernetes: a Kubernetes cluster, for BinX: reading and changing what is in it,
+  following it, and programs that keep it as it should be (controllers).
+
+    import kubernetes
+
+    let cluster = kubernetes.connect()
+    for pod in cluster.pods().labels(\{"app": "web"\}).list() \{
+      print("\{pod.metadata.name\} \{pod.status.phase ?? "Unknown"\}")
+    \}
+
+  This file is the door. What it opens is in a folder for each topic: cluster/ finding
+  a cluster and asking it, calls/ what can be done with resources, watching/ following
+  them, streams/ logs, commands and ports, controllers/, webhooks/, testing/ a pretend
+  cluster, and resources/ the types, which a tool makes (tools/resources.bx).
+*/
+
+export calls.access.{Person, Question, Verb}
+export calls.api.{Api, Partial, PatchType, Resource}
+export calls.form.{ListMeta, Listed}
+export calls.kind.{Kind}
+export calls.pods.{AccountToken}
+export calls.scaling.{Scale, ScaleSpec, ScaleStatus}
+export calls.target.{Checking, Deleting, Propagation, labels_text, selector_matches, selector_text}
+export calls.values.{Applying, FileResult, KindInfo, Version}
+export cluster.answers.{Reason, reason_of}
+export cluster.cluster.{Ask, Cluster, Impersonation, at}
+export cluster.identity.{Identity, Plugin}
+export cluster.kubeconfig.{Finding, Kubeconfig, connect, connect_with, in_cluster, kubeconfig, kubeconfig_of, read_kubeconfig, use_context}
+export controllers.controller.{Controller, Next, Running, Settings, controller}
+export controllers.finalizers.{with_finalizer}
+export controllers.leading.{Leading, lead}
+export controllers.queue.{Counts}
+export controllers.recorder.{Recorder, recorder}
+export streams.forward.{Forward, Pipe}
+export streams.logs.{Logs}
+export streams.session.{Command, CommandResult, Output, Session}
+export testing.pretend.{Pretend, Pretending, Ran, pretend, pretend_with}
+export watching.store.{Keeping, News, Store, key_of}
+export watching.stream.{Change, Watch, Watching}
+export watching.waiting.{daemon_set_is_ready, deployment_is_ready, job_has_failed, job_is_complete, pod_is_done, pod_is_ready, pod_is_running, stateful_set_is_ready}
+export webhooks.admission.{Admission, Operation, Verdict, admit, convert}
+export webhooks.definitions.{Column, ColumnType, Definition, Described, Rule, Schema}
+
+// ---- made by tools/resources.bx: start
+export resources.apps_v1.{DaemonSet, DaemonSetCondition, DaemonSetSpec, DaemonSetStatus, DaemonSetUpdateStrategy, Deployment, DeploymentCondition, DeploymentSchedulingConfiguration, DeploymentSpec, DeploymentStatus, DeploymentStrategy, ReplicaSet, ReplicaSetCondition, ReplicaSetSpec, ReplicaSetStatus, RollingUpdateDaemonSet, RollingUpdateDeployment, RollingUpdateStatefulSetStrategy, StatefulSet, StatefulSetCondition, StatefulSetOrdinals, StatefulSetPersistentVolumeClaimRetentionPolicy, StatefulSetSpec, StatefulSetStatus, StatefulSetUpdateStrategy}
+export resources.autoscaling_v2.{ContainerResourceMetricSource, ContainerResourceMetricStatus, CrossVersionObjectReference, ExternalMetricSource, ExternalMetricStatus, HPAScalingPolicy, HPAScalingRules, HorizontalPodAutoscaler, HorizontalPodAutoscalerBehavior, HorizontalPodAutoscalerCondition, HorizontalPodAutoscalerSpec, HorizontalPodAutoscalerStatus, MetricIdentifier, MetricSpec, MetricStatus, MetricTarget, MetricValueStatus, ObjectMetricSource, ObjectMetricStatus, PodsMetricSource, PodsMetricStatus, ResourceMetricSource, ResourceMetricStatus}
+export resources.batch_v1.{CronJob, CronJobSpec, CronJobStatus, Job, JobCondition, JobSchedulingConfiguration, JobSpec, JobStatus, JobTemplateSpec, PodFailurePolicy, PodFailurePolicyOnExitCodesRequirement, PodFailurePolicyOnPodConditionsPattern, PodFailurePolicyRule, SuccessPolicy, SuccessPolicyRule, UncountedTerminatedPods}
+export resources.certificates_v1.{CertificateSigningRequest, CertificateSigningRequestCondition, CertificateSigningRequestSpec, CertificateSigningRequestStatus}
+export resources.coordination_v1.{Lease, LeaseSpec}
+export resources.core_v1.{AWSElasticBlockStoreVolumeSource, Affinity, AppArmorProfile, AttachedVolume, AzureDiskVolumeSource, AzureFilePersistentVolumeSource, AzureFileVolumeSource, CSIPersistentVolumeSource, CSIVolumeSource, Capabilities, CephFSPersistentVolumeSource, CephFSVolumeSource, CgroupOptions, CinderPersistentVolumeSource, CinderVolumeSource, ClientIPConfig, ClusterTrustBundleProjection, ConfigMap, ConfigMapEnvSource, ConfigMapKeySelector, ConfigMapNodeConfigSource, ConfigMapProjection, ConfigMapVolumeSource, Container, ContainerExtendedResourceRequest, ContainerImage, ContainerPort, ContainerResizePolicy, ContainerRestartRule, ContainerRestartRuleOnExitCodes, ContainerState, ContainerStateRunning, ContainerStateTerminated, ContainerStateWaiting, ContainerStatus, ContainerUser, DaemonEndpoint, DownwardAPIProjection, DownwardAPIVolumeFile, DownwardAPIVolumeSource, EmptyDirVolumeSource, EndpointAddress, EndpointPort, EndpointSubset, Endpoints, EnvFromSource, EnvVar, EnvVarSource, EphemeralContainer, EphemeralVolumeSource, Event, EventSeries, EventSource, EvictionResponder, ExecAction, ExtraNodeAllocatableResource, FCVolumeSource, FileKeySelector, FlexPersistentVolumeSource, FlexVolumeSource, FlockerVolumeSource, GCEPersistentDiskVolumeSource, GRPCAction, GitRepoVolumeSource, GlusterfsPersistentVolumeSource, GlusterfsVolumeSource, HTTPGetAction, HTTPHeader, HostAlias, HostIP, HostPathVolumeSource, ISCSIPersistentVolumeSource, ISCSIVolumeSource, ImageVolumeSource, ImageVolumeStatus, KeyToPath, Lifecycle, LifecycleHandler, LimitRange, LimitRangeItem, LimitRangeSpec, LinuxContainerUser, LoadBalancerIngress, LoadBalancerStatus, LocalObjectReference, LocalVolumeSource, ModifyVolumeStatus, NFSVolumeSource, Namespace, NamespaceCondition, NamespaceSpec, NamespaceStatus, Node, NodeAddress, NodeAffinity, NodeCondition, NodeConfigSource, NodeConfigStatus, NodeDaemonEndpoints, NodeFeatures, NodePodPreemptionPolicy, NodeRuntimeHandler, NodeRuntimeHandlerFeatures, NodeSelector, NodeSelectorRequirement, NodeSelectorTerm, NodeSpec, NodeStatus, NodeSwapStatus, NodeSystemInfo, ObjectFieldSelector, ObjectReference, PersistentVolume, PersistentVolumeClaim, PersistentVolumeClaimCondition, PersistentVolumeClaimSpec, PersistentVolumeClaimStatus, PersistentVolumeClaimTemplate, PersistentVolumeClaimVolumeSource, PersistentVolumeSpec, PersistentVolumeStatus, PhotonPersistentDiskVolumeSource, Pod, PodAffinity, PodAffinityTerm, PodAntiAffinity, PodCertificateProjection, PodCondition, PodDNSConfig, PodDNSConfigOption, PodExtendedResourceClaimStatus, PodIP, PodOS, PodReadinessGate, PodResourceClaim, PodResourceClaimStatus, PodSchedulingGate, PodSchedulingGroup, PodSecurityContext, PodSpec, PodStatus, PodTemplateSpec, PodVolumeStatus, PortStatus, PortworxVolumeSource, PreferredSchedulingTerm, Probe, ProjectedVolumeSource, QuobyteVolumeSource, RBDPersistentVolumeSource, RBDVolumeSource, ReplicationController, ReplicationControllerCondition, ReplicationControllerSpec, ReplicationControllerStatus, ResourceClaim, ResourceFieldSelector, ResourceHealth, ResourceQuota, ResourceQuotaSpec, ResourceQuotaStatus, ResourceRequirements, ResourceStatus, SELinuxOptions, ScaleIOPersistentVolumeSource, ScaleIOVolumeSource, ScopeSelector, ScopedResourceSelectorRequirement, SeccompProfile, Secret, SecretEnvSource, SecretKeySelector, SecretProjection, SecretReference, SecretVolumeSource, SecurityContext, SecurityProfileOCI, SecurityProfileOCIBase, Service, ServiceAccount, ServiceAccountTokenProjection, ServicePort, ServiceSpec, ServiceStatus, SessionAffinityConfig, SleepAction, StorageOSPersistentVolumeSource, StorageOSVolumeSource, Sysctl, TCPSocketAction, Taint, Toleration, TopologySelectorLabelRequirement, TopologySelectorTerm, TopologySpreadConstraint, TypedLocalObjectReference, TypedObjectReference, Volume, VolumeDevice, VolumeHealthCondition, VolumeHealthStatus, VolumeMount, VolumeMountStatus, VolumeNodeAffinity, VolumeProjection, VolumeResourceRequirements, VolumeStatus, VsphereVirtualDiskVolumeSource, WeightedPodAffinityTerm, WindowsSecurityContextOptions}
+export resources.discovery_v1.{DiscoveryEndpointPort, Endpoint, EndpointConditions, EndpointHints, EndpointSlice, ForNode, ForZone}
+export resources.meta_v1.{Condition, LabelSelector, LabelSelectorRequirement, ObjectMeta, OwnerReference}
+export resources.networking_v1.{HTTPIngressPath, HTTPIngressRuleValue, IPBlock, Ingress, IngressBackend, IngressClass, IngressClassParametersReference, IngressClassSpec, IngressLoadBalancerIngress, IngressLoadBalancerStatus, IngressPortStatus, IngressRule, IngressServiceBackend, IngressSpec, IngressStatus, IngressTLS, NetworkPolicy, NetworkPolicyEgressRule, NetworkPolicyIngressRule, NetworkPolicyPeer, NetworkPolicyPort, NetworkPolicySpec, ServiceBackendPort}
+export resources.policy_v1.{PodDisruptionBudget, PodDisruptionBudgetSpec, PodDisruptionBudgetStatus}
+export resources.rbac_v1.{AggregationRule, ClusterRole, ClusterRoleBinding, PolicyRule, Role, RoleBinding, RoleRef, Subject}
+export resources.scheduling_v1.{PriorityClass, WorkloadPodGroupAllDisruptionMode, WorkloadPodGroupBasicSchedulingPolicy, WorkloadPodGroupDisruptionMode, WorkloadPodGroupGangSchedulingPolicy, WorkloadPodGroupResourceClaim, WorkloadPodGroupSchedulingConstraints, WorkloadPodGroupSchedulingPolicy, WorkloadPodGroupSingleDisruptionMode, WorkloadTopologyConstraint}
+export resources.storage_v1.{StorageClass}
+export resources.choices.{AccessMode, AddressType, BindingMode, ClaimPhase, ClaimRetention, CompletionMode, ConcurrencyPolicy, ConditionStatus, DNSPolicy, DeploymentStrategyType, EventType, EvictionPolicy, ExitCodeOperator, FailureAction, GroupChangePolicy, HostPathType, IPFamily, IPFamilyPolicy, LimitType, MetricSource, MetricTargetType, MountPropagation, NamespacePhase, NodeAddressType, NodeInclusion, NodeSelectorOperator, PathType, PodManagement, PodPhase, PodQOSClass, PodReplacement, PolicyType, PreemptionPolicy, ProcMount, ProfileType, Protocol, PullPolicy, QuotaScope, ReclaimPolicy, ResizeRestart, RestartPolicy, ScalingPolicyType, ScalingSelect, SelectorOperator, ServiceType, SessionAffinity, SupplementalGroups, TaintEffect, TerminationMessagePolicy, TolerationOperator, TrafficPolicy, URIScheme, UnsatisfiableAction, UpdateStrategyType, VolumeMode, VolumePhase}
+// ---- made by tools/resources.bx: end

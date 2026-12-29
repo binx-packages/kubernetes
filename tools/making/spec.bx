@@ -1,0 +1,88 @@
+/*
+  tools/making/spec.bx: Kubernetes' description of its API (OpenAPI 2), as the
+  makers of the files ask for it.
+*/
+
+import jsonvalue
+
+// A resource: how it's asked for.
+type Root {
+  group: String
+  version: String
+  kind: String
+  // The name in addresses: "deployments".
+  resource: String
+  namespaced: Bool
+  // The name of its type in the description.
+  definition: String
+}
+
+type Spec {
+  definitions: jsonvalue.Value
+  roots: Map[String, Root]
+
+  // "apps/v1 Deployment", for all of them.
+  fn kinds(self) -> List[String] {
+    self.roots.keys()
+  }
+
+  fn definition(self, name: String) -> jsonvalue.Value! {
+    match self.definitions.get(name) {
+      some(d) -> d
+      none -> NotFound("the description has no type {name}")
+    }
+  }
+}
+
+fn text(v: jsonvalue.Value, path: String) -> String {
+  match v.path(path) {
+    some(x) -> x.as_string() ?? ""
+    none -> ""
+  }
+}
+
+// The last word of "#/definitions/io.k8s.api.core.v1.Pod" after its last slash.
+fn target(v: jsonvalue.Value) -> String {
+  let ref = match v.get("$ref") {
+    some(x) -> x.as_string() ?? ""
+    none -> ""
+  }
+  ref.slice(ref.len() == 0 ? 0 : "#/definitions/".len(), ref.len())
+}
+
+// Every resource that can be listed, from the addresses.
+fn read(document: jsonvalue.Value) -> Spec! {
+  var roots: Map[String, Root] = {}
+  let paths = (document.get("paths") ?? jsonvalue.Null)
+  for path in paths.keys() {
+    let get = match (paths.get(path) ?? jsonvalue.Null).get("get") {
+      some(g) -> g
+      none -> continue
+    }
+    if text(get, "x-kubernetes-action") != "list" {
+      continue
+    }
+    let about = get.get("x-kubernetes-group-version-kind") ?? jsonvalue.Null
+    let group = text(about, "group")
+    let version = text(about, "version")
+    let kind = text(about, "kind")
+    let parts = path.split("/")
+    let resource = parts.last() ?? ""
+    let name = "{group == "" ? "" : group + "/"}{version} {kind}"
+    let namespaced = path.contains("\{namespace\}")
+
+    // A resource of namespaces is listed at two addresses, with and without one.
+    match roots[name] {
+      some(r) -> if r.namespaced {
+        continue
+      }
+      none -> {}
+    }
+    let list = target((((get.get("responses") ?? jsonvalue.Null).get("200") ?? jsonvalue.Null).get("schema") ?? jsonvalue.Null))
+    roots[name] = Root(group, version, kind, resource, namespaced, list.slice(0, list.len() - "List".len()))
+  }
+  if roots.len() == 0 {
+    return Invalid("this isn't Kubernetes' description of its API: it has no resource to list")
+  }
+  Spec(document.get("definitions") ?? jsonvalue.Null, roots)
+}

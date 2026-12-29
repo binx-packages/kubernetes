@@ -1,0 +1,341 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+enum AccessMode {
+  AccessModeReadWriteOnce = "ReadWriteOnce"
+  AccessModeReadOnlyMany = "ReadOnlyMany"
+  AccessModeReadWriteMany = "ReadWriteMany"
+  AccessModeReadWriteOncePod = "ReadWriteOncePod"
+}
+
+enum AddressType {
+  AddressTypeIPv4 = "IPv4"
+  AddressTypeIPv6 = "IPv6"
+  AddressTypeFQDN = "FQDN"
+}
+
+enum BindingMode {
+  BindingModeImmediate = "Immediate"
+  BindingModeWaitForFirstConsumer = "WaitForFirstConsumer"
+}
+
+enum ClaimPhase {
+  ClaimPhasePending = "Pending"
+  ClaimPhaseBound = "Bound"
+  ClaimPhaseLost = "Lost"
+}
+
+enum ClaimRetention {
+  ClaimRetentionRetain = "Retain"
+  ClaimRetentionDelete = "Delete"
+}
+
+enum CompletionMode {
+  CompletionModeNonIndexed = "NonIndexed"
+  CompletionModeIndexed = "Indexed"
+}
+
+enum ConcurrencyPolicy {
+  ConcurrencyPolicyAllow = "Allow"
+  ConcurrencyPolicyForbid = "Forbid"
+  ConcurrencyPolicyReplace = "Replace"
+}
+
+enum ConditionStatus {
+  ConditionStatusTrue = "True"
+  ConditionStatusFalse = "False"
+  ConditionStatusUnknown = "Unknown"
+}
+
+enum DNSPolicy {
+  DNSPolicyClusterFirst = "ClusterFirst"
+  DNSPolicyClusterFirstWithHostNet = "ClusterFirstWithHostNet"
+  DNSPolicyDefault = "Default"
+  DNSPolicyNone = "None"
+}
+
+enum DeploymentStrategyType {
+  DeploymentStrategyTypeRollingUpdate = "RollingUpdate"
+  DeploymentStrategyTypeRecreate = "Recreate"
+}
+
+enum EventType {
+  EventTypeNormal = "Normal"
+  EventTypeWarning = "Warning"
+}
+
+enum EvictionPolicy {
+  EvictionPolicyIfHealthyBudget = "IfHealthyBudget"
+  EvictionPolicyAlwaysAllow = "AlwaysAllow"
+}
+
+enum ExitCodeOperator {
+  ExitCodeOperatorIn = "In"
+  ExitCodeOperatorNotIn = "NotIn"
+}
+
+enum FailureAction {
+  FailureActionFailJob = "FailJob"
+  FailureActionFailIndex = "FailIndex"
+  FailureActionIgnore = "Ignore"
+  FailureActionCount = "Count"
+}
+
+enum GroupChangePolicy {
+  GroupChangePolicyOnRootMismatch = "OnRootMismatch"
+  GroupChangePolicyAlways = "Always"
+}
+
+enum HostPathType {
+  HostPathTypeDirectoryOrCreate = "DirectoryOrCreate"
+  HostPathTypeDirectory = "Directory"
+  HostPathTypeFileOrCreate = "FileOrCreate"
+  HostPathTypeFile = "File"
+  HostPathTypeSocket = "Socket"
+  HostPathTypeCharDevice = "CharDevice"
+  HostPathTypeBlockDevice = "BlockDevice"
+}
+
+enum IPFamily {
+  IPFamilyIPv4 = "IPv4"
+  IPFamilyIPv6 = "IPv6"
+}
+
+enum IPFamilyPolicy {
+  IPFamilyPolicySingleStack = "SingleStack"
+  IPFamilyPolicyPreferDualStack = "PreferDualStack"
+  IPFamilyPolicyRequireDualStack = "RequireDualStack"
+}
+
+enum LimitType {
+  LimitTypePod = "Pod"
+  LimitTypeContainer = "Container"
+  LimitTypePersistentVolumeClaim = "PersistentVolumeClaim"
+}
+
+enum MetricSource {
+  MetricSourceResource = "Resource"
+  MetricSourcePods = "Pods"
+  MetricSourceObject = "Object"
+  MetricSourceExternal = "External"
+  MetricSourceContainerResource = "ContainerResource"
+}
+
+enum MetricTargetType {
+  MetricTargetTypeUtilization = "Utilization"
+  MetricTargetTypeValue = "Value"
+  MetricTargetTypeAverageValue = "AverageValue"
+}
+
+enum MountPropagation {
+  MountPropagationNone = "None"
+  MountPropagationHostToContainer = "HostToContainer"
+  MountPropagationBidirectional = "Bidirectional"
+}
+
+enum NamespacePhase {
+  NamespacePhaseActive = "Active"
+  NamespacePhaseTerminating = "Terminating"
+}
+
+enum NodeAddressType {
+  NodeAddressTypeHostname = "Hostname"
+  NodeAddressTypeInternalIP = "InternalIP"
+  NodeAddressTypeExternalIP = "ExternalIP"
+  NodeAddressTypeInternalDNS = "InternalDNS"
+  NodeAddressTypeExternalDNS = "ExternalDNS"
+}
+
+enum NodeInclusion {
+  NodeInclusionHonor = "Honor"
+  NodeInclusionIgnore = "Ignore"
+}
+
+enum NodeSelectorOperator {
+  NodeSelectorOperatorIn = "In"
+  NodeSelectorOperatorNotIn = "NotIn"
+  NodeSelectorOperatorExists = "Exists"
+  NodeSelectorOperatorDoesNotExist = "DoesNotExist"
+  NodeSelectorOperatorGt = "Gt"
+  NodeSelectorOperatorLt = "Lt"
+}
+
+enum PathType {
+  PathTypeExact = "Exact"
+  PathTypePrefix = "Prefix"
+  PathTypeImplementationSpecific = "ImplementationSpecific"
+}
+
+enum PodManagement {
+  PodManagementOrderedReady = "OrderedReady"
+  PodManagementParallel = "Parallel"
+}
+
+enum PodPhase {
+  PodPhasePending = "Pending"
+  PodPhaseRunning = "Running"
+  PodPhaseSucceeded = "Succeeded"
+  PodPhaseFailed = "Failed"
+  PodPhaseUnknown = "Unknown"
+}
+
+enum PodQOSClass {
+  PodQOSClassGuaranteed = "Guaranteed"
+  PodQOSClassBurstable = "Burstable"
+  PodQOSClassBestEffort = "BestEffort"
+}
+
+enum PodReplacement {
+  PodReplacementTerminatingOrFailed = "TerminatingOrFailed"
+  PodReplacementFailed = "Failed"
+}
+
+enum PolicyType {
+  PolicyTypeIngress = "Ingress"
+  PolicyTypeEgress = "Egress"
+}
+
+enum PreemptionPolicy {
+  PreemptionPolicyPreemptLowerPriority = "PreemptLowerPriority"
+  PreemptionPolicyNever = "Never"
+}
+
+enum ProcMount {
+  ProcMountDefault = "Default"
+  ProcMountUnmasked = "Unmasked"
+}
+
+enum ProfileType {
+  ProfileTypeRuntimeDefault = "RuntimeDefault"
+  ProfileTypeLocalhost = "Localhost"
+  ProfileTypeUnconfined = "Unconfined"
+}
+
+enum Protocol {
+  ProtocolTCP = "TCP"
+  ProtocolUDP = "UDP"
+  ProtocolSCTP = "SCTP"
+}
+
+enum PullPolicy {
+  PullPolicyAlways = "Always"
+  PullPolicyIfNotPresent = "IfNotPresent"
+  PullPolicyNever = "Never"
+}
+
+enum QuotaScope {
+  QuotaScopeTerminating = "Terminating"
+  QuotaScopeNotTerminating = "NotTerminating"
+  QuotaScopeBestEffort = "BestEffort"
+  QuotaScopeNotBestEffort = "NotBestEffort"
+  QuotaScopePriorityClass = "PriorityClass"
+  QuotaScopeCrossNamespacePodAffinity = "CrossNamespacePodAffinity"
+  QuotaScopeVolumeAttributesClass = "VolumeAttributesClass"
+}
+
+enum ReclaimPolicy {
+  ReclaimPolicyRetain = "Retain"
+  ReclaimPolicyDelete = "Delete"
+  ReclaimPolicyRecycle = "Recycle"
+}
+
+enum ResizeRestart {
+  ResizeRestartNotRequired = "NotRequired"
+  ResizeRestartRestartContainer = "RestartContainer"
+}
+
+enum RestartPolicy {
+  RestartPolicyAlways = "Always"
+  RestartPolicyOnFailure = "OnFailure"
+  RestartPolicyNever = "Never"
+}
+
+enum ScalingPolicyType {
+  ScalingPolicyTypePods = "Pods"
+  ScalingPolicyTypePercent = "Percent"
+}
+
+enum ScalingSelect {
+  ScalingSelectMax = "Max"
+  ScalingSelectMin = "Min"
+  ScalingSelectDisabled = "Disabled"
+}
+
+enum SelectorOperator {
+  SelectorOperatorIn = "In"
+  SelectorOperatorNotIn = "NotIn"
+  SelectorOperatorExists = "Exists"
+  SelectorOperatorDoesNotExist = "DoesNotExist"
+}
+
+enum ServiceType {
+  ServiceTypeClusterIP = "ClusterIP"
+  ServiceTypeNodePort = "NodePort"
+  ServiceTypeLoadBalancer = "LoadBalancer"
+  ServiceTypeExternalName = "ExternalName"
+}
+
+enum SessionAffinity {
+  SessionAffinityNone = "None"
+  SessionAffinityClientIP = "ClientIP"
+}
+
+enum SupplementalGroups {
+  SupplementalGroupsMerge = "Merge"
+  SupplementalGroupsStrict = "Strict"
+}
+
+enum TaintEffect {
+  TaintEffectNoSchedule = "NoSchedule"
+  TaintEffectPreferNoSchedule = "PreferNoSchedule"
+  TaintEffectNoExecute = "NoExecute"
+}
+
+enum TerminationMessagePolicy {
+  TerminationMessagePolicyFile = "File"
+  TerminationMessagePolicyFallbackToLogsOnError = "FallbackToLogsOnError"
+}
+
+enum TolerationOperator {
+  TolerationOperatorExists = "Exists"
+  TolerationOperatorEqual = "Equal"
+  TolerationOperatorLt = "Lt"
+  TolerationOperatorGt = "Gt"
+}
+
+enum TrafficPolicy {
+  TrafficPolicyCluster = "Cluster"
+  TrafficPolicyLocal = "Local"
+}
+
+enum URIScheme {
+  URISchemeHTTP = "HTTP"
+  URISchemeHTTPS = "HTTPS"
+}
+
+enum UnsatisfiableAction {
+  UnsatisfiableActionDoNotSchedule = "DoNotSchedule"
+  UnsatisfiableActionScheduleAnyway = "ScheduleAnyway"
+}
+
+enum UpdateStrategyType {
+  UpdateStrategyTypeRollingUpdate = "RollingUpdate"
+  UpdateStrategyTypeOnDelete = "OnDelete"
+}
+
+enum VolumeMode {
+  VolumeModeFilesystem = "Filesystem"
+  VolumeModeBlock = "Block"
+}
+
+enum VolumePhase {
+  VolumePhasePending = "Pending"
+  VolumePhaseAvailable = "Available"
+  VolumePhaseBound = "Bound"
+  VolumePhaseReleased = "Released"
+  VolumePhaseFailed = "Failed"
+}

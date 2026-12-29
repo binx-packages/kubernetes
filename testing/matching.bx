@@ -1,0 +1,173 @@
+/*
+  testing/matching.bx: the selectors of a list, and lists joined by name, as a cluster
+  does them. For the pretend cluster (pretend.bx).
+*/
+
+import jsonvalue
+
+// ================================================================ selectors
+
+// Whether a resource has the labels of "app=web,tier in (front,back),!old".
+fn labels_match(v: jsonvalue.Value, selector: String) -> Bool {
+  for part in parts(selector) {
+    if not one_matches(v, part) {
+      return false
+    }
+  }
+  true
+}
+
+// "a in (b,c),d" is "a in (b,c)" and "d".
+private fn parts(selector: String) -> List[String] {
+  var out: List[String] = []
+  var now = ""
+  var inside = false
+  for i in 0..selector.len() {
+    let c = selector.slice(i, i + 1)
+    if c == "," and not inside {
+      out.push(now.trim())
+      now = ""
+      continue
+    }
+    inside = c == "(" or inside and c != ")"
+    now = now + c
+  }
+  if now.trim() != "" {
+    out.push(now.trim())
+  }
+  out
+}
+
+private fn one_matches(v: jsonvalue.Value, part: String) -> Bool {
+  for word in [" notin ", " in "] {
+    match part.find(word) {
+      some(at) -> {
+        let values = part.slice(at + word.len(), part.len()).trim().replace("(", "").replace(")", "").split(",")
+        let label = label_of(v, part.slice(0, at).trim())
+        let listed = match label {
+          some(text) -> values.contains(text)
+          none -> false
+        }
+        return listed == (word == " in ")
+      }
+      none -> {}
+    }
+  }
+  match equation(part) {
+    some(e) -> {
+      let same = match label_of(v, e.name) {
+        some(text) -> text == e.value
+        none -> false
+      }
+      same == e.equal
+    }
+    none -> {
+      let has = match label_of(v, part.replace("!", "").trim()) {
+        some(_) -> true
+        none -> false
+      }
+      has != part.starts_with("!")
+    }
+  }
+}
+
+private type Equation {
+  name: String
+  equal: Bool
+  value: String
+}
+
+private fn equation(part: String) -> Equation? {
+  for sign in ["!=", "==", "="] {
+    match part.find(sign) {
+      some(at) -> return Equation(part.slice(0, at).trim(), sign != "!=", part.slice(at + sign.len(), part.len()).trim())
+      none -> {}
+    }
+  }
+  none
+}
+
+private fn label_of(v: jsonvalue.Value, name: String) -> String? {
+  let labels = v.path("metadata.labels") ?? jsonvalue.Null
+  match labels.get(name) {
+    some(text) -> text.as_string()
+    none -> none
+  }
+}
+
+// Whether a resource has the fields of "status.phase=Running,spec.nodeName!=node-1".
+fn fields_match(v: jsonvalue.Value, selector: String) -> Bool {
+  for part in parts(selector) {
+    match equation(part) {
+      some(e) -> {
+        let there = v.path(e.name) ?? jsonvalue.string("")
+        if ((there.as_string() ?? there.encode()) == e.value) != e.equal {
+          return false
+        }
+      }
+      none -> return false
+    }
+  }
+  true
+}
+
+// ================================================================ joining
+
+// The fields that name a thing in a list, the usual ones first.
+let NAMES = ["name", "containerPort", "port", "mountPath", "topologyKey", "ip", "type", "uid"]
+
+/*
+  `v` with `changes` in it, as a strategic merge patch does: `null` removes, and a list
+  of things with a name is joined by it. Every other list takes the place of the one
+  before.
+*/
+fn joined(v: jsonvalue.Value, changes: jsonvalue.Value) -> jsonvalue.Value {
+  match changes {
+    Obj(fields) -> {
+      var out = v.is_object() ? v : jsonvalue.empty_object()
+      for i in 0..fields.len() {
+        let name = fields.name(i)
+        let value = fields.value(i)
+        out = value.is_null() ? out.without(name) : out.with(name, joined(out.get(name) ?? jsonvalue.Null, value))
+      }
+      out
+    }
+    Arr(items) -> {
+      let key = name_of(items)
+      let before = v.items()
+      if key == "" or name_of(before) != key {
+        return changes
+      }
+      var out = before
+      for item in items {
+        var at = -1
+        for i in 0..out.len() {
+          if (out[i].get(key) ?? jsonvalue.Null).equals(item.get(key) ?? jsonvalue.Null) {
+            at = i
+          }
+        }
+        if at < 0 {
+          out.push(item)
+        } else {
+          out[at] = joined(out[at], item)
+        }
+      }
+      jsonvalue.array(out)
+    }
+    _ -> changes
+  }
+}
+
+// The field that all these things are named by, or "".
+private fn name_of(items: List[jsonvalue.Value]) -> String {
+  for name in NAMES {
+    var all = items.len() > 0
+    for item in items {
+      all = all and item.has(name)
+    }
+    if all {
+      return name
+    }
+  }
+  ""
+}

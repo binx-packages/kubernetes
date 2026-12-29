@@ -1,0 +1,302 @@
+import resources.apps_v1
+import resources.core_v1
+import calls.pods
+import http
+import json
+import net
+import streams.logs.{Logs}
+import streams.session.{Command, CommandResult}
+import testing.pretend.{Pretend, Pretending, Ran}
+import tests.helping
+import time
+import websocket
+
+let WEB = "\{apiVersion: v1, kind: Pod, metadata: \{name: web\}\}"
+
+fn why[T](got: T!) -> String {
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn failure(got: !) -> String {
+  match got {
+    ok -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+// ================================================================ logs
+
+fn test_logs() -> ! {
+  let there = pretend.pretend_with(Pretending(logs: {"default/web": "one\ntwo\nthree\n"}))
+  there.set(WEB)
+  let pods = there.cluster().pods()
+  assert_eq(pods.logs("web"), "one\ntwo\nthree\n")
+  assert_eq(pods.logs_with("web", Logs(tail: 2)), "two\nthree\n")
+  let lines: Channel[String] = channel()
+  pods.follow_logs("web", Logs(), fn(line: String) -> ! { lines.send(line) })
+  assert_eq(lines.receive(), "one")
+  assert_eq(lines.receive(), "two")
+  assert_eq(why(pods.logs("api")), "pods \"api\" not found")
+}
+
+fn test_what_is_asked_about_logs() -> ! {
+  let heard: Channel[String] = channel()
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    heard.send("{req.path}?{req.query_string}")
+    http.text("last, without an end")
+  })
+  let all = Logs("web", true, 5, 60, "2026-12-17T09:00:00Z", true, 1_000)
+  let lines: Channel[String] = channel()
+  c.pods().follow_logs("a", all, fn(line: String) -> ! { lines.send(line) })
+  assert_eq(heard.receive(), "/api/v1/namespaces/default/pods/a/log?container=web&previous=true&tailLines=5&sinceSeconds=60&sinceTime=2026-12-17T09%3A00%3A00Z&timestamps=true&limitBytes=1000&follow=true")
+  assert_eq(lines.receive(), "last, without an end")
+}
+
+fn test_a_line_without_an_end_comes_in_parts() -> ! {
+  let c = helping.answering(fn(_req: http.Request) => http.text("{"x".repeat(25)}\ny\n"))
+  let lines: Channel[String] = channel()
+  c.pods().follow_logs("a", Logs(longest_line: 10), fn(line: String) -> ! { lines.send(line) })
+  assert_eq(lines.receive(), "x".repeat(10))
+  assert_eq(lines.receive(), "x".repeat(10))
+  assert_eq(lines.receive(), "x".repeat(5))
+  assert_eq(lines.receive(), "y")
+
+  let stop: ! = c.pods().follow_logs("a", Logs(), fn(_line: String) -> ! { return error("enough") })
+  assert_eq(failure(stop), "enough")
+}
+
+// ================================================================ commands
+
+fn answer(ran: Ran) -> CommandResult {
+  if ran.input != "" {
+    return CommandResult(ran.input.upper(), "", 0)
+  }
+  CommandResult("{ran.namespace}/{ran.pod}/{ran.container}: {ran.command.join("|")}\n", "careful\n", ran.command.len())
+}
+
+fn shell() -> Pretend! {
+  let there = pretend.pretend_with(Pretending(exec: answer))
+  there.set(WEB)
+  there
+}
+
+fn test_a_command_and_how_it_ended() -> ! {
+  let pods = shell()?.cluster().pods()
+  let done = pods.exec("web", ["ls", "a b&c"])
+  assert_eq(done, CommandResult("default/web/: ls|a b&c\n", "careful\n", 2))
+  assert_eq(pods.exec_with("web", Command(["cat"], container: "side", input: "h\u{e9}llo".repeat(10_000)))?.code, 0)
+  assert_eq(why(pods.exec("web", [])), "which command? Give at least the program")
+  assert_eq(why(pods.exec("api", ["ls"])), "pods \"api\" not found")
+  assert(why(pods.exec_with("web", Command(["ls"], max_output: 5))).contains("more than 5 bytes"))
+
+  let plain = pretend.pretend()
+  plain.set(WEB)
+  assert_eq(plain.cluster().pods().exec("web", ["ls"])?.code, 1)
+}
+
+fn test_a_session() -> ! {
+  let pods = shell()?.cluster().pods()
+  let s = pods.session("web", Command(["cat"]))
+  s.write("hello")
+  s.resize(80, 24)
+  s.end_input()
+  match s.receive()? {
+    some(Written(data)) -> assert_eq(data.to_string_lossy(), "HELLO")
+    _ -> assert(false)
+  }
+  match s.receive()? {
+    some(Ended(code)) -> assert_eq(code, 0)
+    _ -> assert(false)
+  }
+  assert(not s.write("too late"))
+  s.close()
+  pods.attach("web", Command())?.close()
+}
+
+// A server whose sessions do what a test says.
+fn talking(protocols: List[String], run: fn(websocket.Socket) -> !) -> fn(http.Request) -> http.Response {
+  fn(req: http.Request) => websocket.accept_with(req, websocket.Options(protocols: protocols), run)
+}
+
+fn test_what_a_server_says_about_the_end() -> ! {
+  let ends = [
+    '{"status":"Success"}',
+    '{"status":"Failure","reason":"NonZeroExitCode","details":{"causes":[{"reason":"Other"},{"reason":"ExitCode","message":"7"}]}}',
+    '{"status":"Failure","reason":"NonZeroExitCode"}',
+    '{"status":"Failure","reason":"InternalError","message":"no such program","code":500}',
+    "nonsense",
+  ]
+  let wanted = ["0", "7", "the command couldn't run", "no such program", "the cluster ended the command without saying how"]
+  for i in 0..ends.len() {
+    let c = helping.answering(talking(["v4.channel.k8s.io"], fn(ws: websocket.Socket) -> ! {
+      ws.send("")
+      ws.send("\u{9}unknown")
+      ws.send("\u{1}")
+      ws.send("\u{3}{ends[i]}")
+    }))
+    let got: CommandResult! = c.pods().exec("a", ["x"])
+    assert_eq(match got {
+      ok(d) -> "{d.code}"
+      err(e) -> e.message
+    }, wanted[i])
+  }
+}
+
+fn test_a_command_that_never_ends_or_is_cut_off() -> ! {
+  let slow = helping.answering(talking(["v5.channel.k8s.io"], fn(ws: websocket.Socket) -> ! {
+    let _ = ws.receive()
+  }))
+  let start = time.now_ms()
+  assert_eq(why(slow.pods().exec_with("a", Command(["sleep"], timeout_ms: 100))), "the command didn't end within 100 ms")
+  assert(time.now_ms() - start < 5_000)
+
+  let cut = helping.answering(talking(["v5.channel.k8s.io"], fn(ws: websocket.Socket) -> ! { ws.send("\u{1}half") }))
+  assert_eq(why(cut.pods().exec("a", ["x"])), "the connection ended before the command did")
+
+  // An older cluster can't be told that the input ends.
+  let old = helping.answering(talking(["v4.channel.k8s.io"], fn(ws: websocket.Socket) -> ! {
+    let _ = ws.receive()
+  }))
+  assert(why(old.pods().exec_with("a", Command(["cat"], input: "x"))).contains("Kubernetes 1.30"))
+}
+
+// ================================================================ ports
+
+fn echo_server() -> Int! {
+  let listener = net.listen_on("127.0.0.1", 0)
+  spawn echo(listener)
+  listener.port
+}
+
+fn echo(listener: net.Listener) {
+  while true {
+    match listener.accept() {
+      some(c) -> spawn echo_one(c)
+      none -> return
+    }
+  }
+}
+
+fn echo_one(c: net.Conn) {
+  while true {
+    match c.read_bytes() {
+      some(data) -> {
+        if data.to_string_lossy() == "bye" {
+          break
+        }
+        let _ = c.write_bytes(data)
+      }
+      none -> break
+    }
+  }
+  c.close()
+}
+
+fn test_a_port_of_a_pod() -> ! {
+  let there = pretend.pretend_with(Pretending(ports: {80: echo_server()}))
+  there.set(WEB)
+  let pods = there.cluster().pods()
+  let pipe = pods.connect("web", 80)
+  assert(pipe.send("hello".to_bytes()))
+  assert_eq((pipe.receive()? ?? "".to_bytes()).to_string_lossy(), "hello")
+  let _ = pipe.send("bye".to_bytes())
+  match pipe.receive()? {
+    some(_) -> assert(false)
+    none -> {}
+  }
+  assert(not pipe.send("anybody?".to_bytes()))
+
+  assert_eq(why(pods.connect("web", 0)), "a port is from 1 to 65535, and not 0")
+  let nobody = pods.connect("web", 81)
+  assert(why(nobody.receive()).starts_with("the pod: nobody listens on port 81"))
+}
+
+fn test_a_port_of_this_computer() -> ! {
+  let there = pretend.pretend_with(Pretending(ports: {80: echo_server()}))
+  there.set(WEB)
+  let f = there.cluster().pods().forward("web", 80, 0)
+  assert_eq(f.address(), "127.0.0.1:{f.port}")
+  let c = net.connect("127.0.0.1", f.port)
+  let _ = c.write("hello")
+  assert_eq(c.read(), "hello")
+  let _ = c.write("bye")
+  assert_eq(c.read(), none)
+
+  // The end of it all takes the connections along.
+  let open = net.connect("127.0.0.1", f.port)
+  let _ = open.write("still here")
+  assert_eq(open.read(), "still here")
+  f.stop()
+  assert_eq(open.read(), none)
+  assert(why(there.cluster().pods().forward("api", 80, 0)).contains("not found"))
+}
+
+fn test_a_port_ends_with_who_asked_for_it() -> ! {
+  let there = pretend.pretend_with(Pretending(ports: {80: echo_server()}))
+  there.set(WEB)
+  let ports: Channel[Int] = channel()
+  spawn briefly(there, ports)
+  let port = ports.receive() ?? 0
+  let c = net.connect("127.0.0.1", port)
+  assert_eq(c.read(), none)
+}
+
+fn briefly(there: Pretend, ports: Channel[Int]) {
+  let f = there.cluster().pods().forward("web", 80, 0) ?? panic("no port")
+  ports.send(f.port)
+  time.sleep(100)
+}
+
+fn test_what_goes_wrong_with_a_connection_is_told() -> ! {
+  let there = pretend.pretend()
+  there.set(WEB)
+  let heard: Channel[String] = channel()
+  let f = there.cluster().pods().forward_telling("web", 81, 0, fn(e: Error) { heard.send(e.message) })
+  let c = net.connect("127.0.0.1", f.port)
+  assert_eq(c.read(), none)
+  assert((heard.receive() ?? "").starts_with("the pod: nobody listens"))
+  there.fail(403, "Forbidden", "not any more", 2, 0)
+  let d = net.connect("127.0.0.1", f.port)
+  assert_eq(d.read(), none)
+  assert_eq(heard.receive(), "not any more")
+}
+
+fn test_a_server_that_begins_a_port_oddly() -> ! {
+  let at_once = helping.answering(talking(["v4.channel.k8s.io"], fn(_ws: websocket.Socket) -> ! { return }))
+  assert_eq(why(at_once.pods().connect("a", 80)), "the cluster ended the port-forward at once")
+  let odd = helping.answering(talking(["v4.channel.k8s.io"], fn(ws: websocket.Socket) -> ! { ws.send_bytes("nonsense".to_bytes()) }))
+  assert(why(odd.pods().connect("a", 80)).contains("isn't known"))
+  let texts = helping.answering(talking(["v4.channel.k8s.io"], fn(ws: websocket.Socket) -> ! {
+    ws.send("\0P\0")
+    ws.send("\u{1}P\0")
+    ws.send("\0")
+    ws.send("\0hello")
+  }))
+  let pipe = texts.pods().connect("a", 80)
+  assert_eq((pipe.receive()? ?? "".to_bytes()).to_string_lossy(), "hello")
+}
+
+// ================================================================ the rest
+
+fn test_evicting_restarting_and_cordoning() -> ! {
+  let there = pretend.pretend()
+  let spec = "spec: \{template: \{metadata: \{labels: \{a: b\}\}\}\}"
+  there.set("---\n{WEB}\n---\n\{apiVersion: v1, kind: Node, metadata: \{name: node-1\}\}\n---\n\{apiVersion: v1, kind: ServiceAccount, metadata: \{name: robot\}\}\n")
+  for kind in ["Deployment", "StatefulSet", "DaemonSet"] {
+    there.set("apiVersion: apps/v1\nkind: {kind}\nmetadata: \{name: shop\}\n{spec}\n")
+  }
+  let c = there.cluster()
+  c.pods().evict("web")
+  assert_eq(c.pods().list().len(), 0)
+  assert(c.deployments().restart("shop")?.spec.template.metadata.annotations.has(pods.RESTARTED))
+  assert(c.stateful_sets().restart("shop")?.spec.template.metadata.annotations.has(pods.RESTARTED))
+  assert(c.daemon_sets().restart("shop")?.spec.template.metadata.annotations.has(pods.RESTARTED))
+  assert_eq(c.nodes().cordon("node-1")?.spec.unschedulable, true)
+  assert_eq(c.nodes().uncordon("node-1")?.spec.unschedulable, none)
+  let t = c.service_accounts().new_token("robot", 600, ["cafe"])
+  assert_eq(t.token, "pretend-token-of-an-account")
+  assert(not json.encode(t).contains("pretend"))
+}

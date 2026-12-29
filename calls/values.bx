@@ -1,0 +1,385 @@
+/*
+  calls/values.bx: resources of any kind as JSON values, found by asking the cluster
+  which kinds it has, and whole YAML files.
+*/
+
+import calls.api.{Api}
+import calls.form.{Form, ListMeta, Listed, Seen}
+import calls.kind.{Kind}
+import calls.target.{Deleting, Target}
+import cluster.cluster.{Ask, Cluster}
+import http
+import json
+import jsonvalue
+import resources.meta_v1.{ObjectMeta}
+import time
+import yaml
+
+// ================================================================ a kind without a type
+
+private type WithMeta {
+  metadata: ObjectMeta = ObjectMeta()
+}
+
+private type WithListMeta {
+  metadata: ListMeta = ListMeta()
+}
+
+private fn value_form(kind: Kind) -> Form[jsonvalue.Value] {
+  let read = fn(text: String) -> jsonvalue.Value! {
+    jsonvalue.parse(text)
+  }
+  let read_list = fn(text: String) -> Listed[jsonvalue.Value]! {
+    let all = jsonvalue.parse(text)
+    let about: WithListMeta = json.decode(text)
+    var items: List[jsonvalue.Value] = []
+    for one in (all.get("items") ?? jsonvalue.Null).items() {
+      // The items of a list don't say what they are.
+      items.push(named(one, kind))
+    }
+    Listed(about.metadata, items)
+  }
+  let read_seen = fn(text: String) -> Seen[jsonvalue.Value]! {
+    let v = jsonvalue.parse(text)
+    Seen((v.get("type") ?? jsonvalue.Null).as_string() ?? "", v.get("object") ?? jsonvalue.Null)
+  }
+  Form(read, read_list, read_seen, fn(v: jsonvalue.Value) => named(v, kind).encode(), meta_of)
+}
+
+// With its `apiVersion` and `kind`, when it doesn't have them.
+private fn named(v: jsonvalue.Value, kind: Kind) -> jsonvalue.Value {
+  if v.has("kind") and v.has("apiVersion") {
+    return v
+  }
+  var out = jsonvalue.empty_object().with("apiVersion", jsonvalue.string(kind.api_version())).with("kind", jsonvalue.string(kind.kind))
+  for key in v.keys() {
+    out = out.with(key, v.get(key) ?? jsonvalue.Null)
+  }
+  out
+}
+
+// The metadata of a value: empty when it hasn't any that can be read.
+private fn meta_of(v: jsonvalue.Value) -> ObjectMeta {
+  let full = (v.get("metadata") ?? jsonvalue.empty_object()).without("managedFields")
+  json.decode(full.encode()) ?? ObjectMeta(name: text_at(full, "name"), namespace: text_at(full, "namespace"))
+}
+
+private fn text_at(v: jsonvalue.Value, key: String) -> String {
+  (v.get(key) ?? jsonvalue.Null).as_string() ?? ""
+}
+
+// ================================================================ what a cluster has
+
+// A kind that a cluster has.
+type KindInfo {
+  kind: Kind
+  // What it lets do: "get", "list", "watch"...
+  verbs: List[String]
+  // The other names that kubectl takes: "deploy".
+  short_names: List[String]
+}
+
+private type FoundKind {
+  name: String = ""
+  kind: String = ""
+  namespaced: Bool = false
+  group: String = ""
+  version: String = ""
+  verbs: List[String] = []
+  shortNames: List[String] = []
+}
+
+private type FoundKinds {
+  resources: List[FoundKind] = []
+}
+
+private type FoundVersion {
+  groupVersion: String = ""
+}
+
+private type FoundGroup {
+  name: String = ""
+  versions: List[FoundVersion] = []
+  preferredVersion: FoundVersion = FoundVersion()
+}
+
+private type FoundGroups {
+  groups: List[FoundGroup] = []
+}
+
+private type FoundCore {
+  versions: List[String] = []
+}
+
+// Which Kubernetes it is.
+type Version {
+  major: String = ""
+  minor: String = ""
+  // "v1.38.0".
+  gitVersion: String = ""
+  platform: String = ""
+}
+
+// What was done to one resource of a file.
+type FileResult {
+  api_version: String
+  kind: String
+  namespace: String
+  name: String
+  // As it is now; `Null` for one that's deleted.
+  value: jsonvalue.Value
+}
+
+// How a file is applied. Everything has a default.
+type Applying {
+  // Who changes the fields (`with_agent`'s name).
+  manager: String = ""
+  // Takes fields from who else set them.
+  force: Bool = false
+  // Only checks what would change.
+  dry_run: Bool = false
+  // How long to wait for a kind that the same file adds.
+  new_kind_ms: Int = 30_000
+}
+
+extend Cluster {
+  fn version(self) -> Version! {
+    json.decode(self.ask(Ask(path: "/version", what: "get version")).body)
+  }
+
+  // Whether the cluster says that it's ready for work.
+  fn is_ready(self) -> Bool {
+    let got: http.Response! = self.ask(Ask(path: "/readyz", accept: "*/*", what: "get readyz"))
+    match got {
+      ok(_) -> true
+      err(_) -> false
+    }
+  }
+
+  // The groups and versions there are, the preferred version of each group first:
+  // "v1", "apps/v1", "batch/v1"...
+  fn api_versions(self) -> List[String]! {
+    var out: List[String] = []
+    let core: FoundCore = json.decode(self.ask(Ask(path: "/api", what: "list versions")).body)
+    out.append(core.versions)
+    let more: FoundGroups = json.decode(self.ask(Ask(path: "/apis", what: "list groups")).body)
+    for g in more.groups {
+      if g.preferredVersion.groupVersion != "" {
+        out.push(g.preferredVersion.groupVersion)
+      }
+      for v in g.versions {
+        if v.groupVersion != g.preferredVersion.groupVersion {
+          out.push(v.groupVersion)
+        }
+      }
+    }
+    out
+  }
+
+  // The kinds of one version: "apps/v1".
+  fn kinds(self, api_version: String) -> List[KindInfo]! {
+    let parts = split(api_version)
+    let about = Kind(group: parts.group, version: parts.version, kind: "", resource: "")
+    let found: FoundKinds = json.decode(self.ask(Ask(path: about.root(), what: "list kinds of {api_version}")).body)
+    var out: List[KindInfo] = []
+    for k in found.resources {
+      // "deployments/scale" is a part of another.
+      if not k.name.contains("/") {
+        let kind = Kind(parts.group, parts.version, k.kind, k.name, k.namespaced, raw: true)
+        out.push(KindInfo(kind, k.verbs, k.shortNames))
+      }
+    }
+    out
+  }
+
+  // One kind, as the cluster has it. NotFound when it hasn't. What was found is kept,
+  // for all who use this cluster.
+  fn kind_of(self, api_version: String, kind: String) -> Kind! {
+    for known in self.known.get(api_version) ?? [] {
+      if known.kind == kind {
+        return known
+      }
+    }
+    var all: List[Kind] = []
+    for info in self.kinds(api_version) {
+      all.push(info.kind)
+    }
+    self.known.put(api_version, all)
+    for one in all {
+      if one.kind == kind {
+        return one
+      }
+    }
+    NotFound("the cluster has no {kind} in {api_version}")
+  }
+
+  /*
+    The resources of any kind, as JSON values: for those without a type of their own.
+
+      let cafes = cluster.resource("cafe.example.com/v1", "Espresso")
+      print(cafes.get("allongé")?.pretty())
+  */
+  fn resource(self, api_version: String, kind: String) -> Api[jsonvalue.Value]! {
+    self.values(self.kind_of(api_version, kind))
+  }
+
+  // `resource`, for a kind that you know everything about: the cluster isn't asked.
+  fn values(self, kind: Kind) -> Api[jsonvalue.Value] {
+    var raw = kind
+    raw.raw = true
+    Api(Target(self, raw), value_form(raw))
+  }
+
+  // ================================================================ files
+
+  /*
+    Applies every resource of a YAML text, one after another: several documents, and
+    lists of them. What is in none of the cluster's namespaces goes to `in_namespace`'s.
+    A failure says which one it was; those before it are done.
+  */
+  fn apply_yaml(self, text: String) -> List[FileResult]! {
+    self.apply_yaml_with(text, Applying())
+  }
+
+  fn apply_yaml_with(self, text: String, how: Applying) -> List[FileResult]! {
+    let all = resources_in(text)
+    var out: List[FileResult] = []
+    var new_kinds = false
+    for v in all {
+      let one = result(v)
+      let kind = self.awaited(one, new_kinds ? how.new_kind_ms : 0) catch e {
+        return about(e, one)
+      }
+      var api = self.values(kind).as_manager(how.manager)
+      if how.force {
+        api = api.force()
+      }
+      if how.dry_run {
+        api = api.dry_run()
+      }
+      var done = one
+      done.value = api.apply(v) catch e {
+        return about(e, one)
+      }
+      done.namespace = meta_of(done.value).namespace
+      new_kinds = new_kinds or one.kind == "CustomResourceDefinition" and not how.dry_run
+      out.push(done)
+    }
+    out
+  }
+
+  // Deletes every resource of a YAML text, the last one first. Those that aren't there
+  // are left out of the answer.
+  fn delete_yaml(self, text: String) -> List[FileResult]! {
+    var all = resources_in(text)
+    all.reverse()
+    var out: List[FileResult] = []
+    for v in all {
+      let one = result(v)
+      let gone: Bool! = self.delete_value(one)
+      match gone {
+        ok(true) -> {
+          var done = one
+          done.value = jsonvalue.Null
+          out.push(done)
+        }
+        ok(false) -> {}
+        err(e) -> return about(e, one)
+      }
+    }
+    out
+  }
+
+  private fn delete_value(self, one: FileResult) -> Bool! {
+    let kind = self.kind_of(one.api_version, one.kind) catch NotFound {
+      return false
+    }
+    let api = self.values(kind)
+    let place = one.namespace == "" ? api : api.in_namespace(one.namespace)
+    let gone: ! = place.delete_with(one.name, Deleting(propagation: "Background"))
+    match gone {
+      ok -> return true
+      err(NotFound) -> return false
+      err(e) -> return e
+    }
+  }
+
+  // A kind that a definition just before it adds takes a moment to be there.
+  private fn awaited(self, one: FileResult, ms: Int) -> Kind! {
+    let deadline = time.now_ms() + ms
+    while true {
+      let found: Kind! = self.kind_of(one.api_version, one.kind)
+      match found {
+        ok(k) -> return k
+        err(NotFound) -> if time.now_ms() >= deadline {
+          return NotFound("the cluster has no {one.kind} in {one.api_version}")
+        }
+        err(e) -> return e
+      }
+      time.sleep(250)
+    }
+  }
+}
+
+// ================================================================ the parts of a file
+
+private type Parts {
+  group: String
+  version: String
+}
+
+// "apps/v1" is the group apps and the version v1.
+private fn split(api_version: String) -> Parts! {
+  let at = api_version.find("/") ?? -1
+  let parts = Parts(at < 0 ? "" : api_version.slice(0, at), api_version.slice(at + 1, api_version.len()))
+  for one in [parts.group, parts.version] {
+    if one.contains("/") or one.contains("%") or one.contains("?") or one.contains("#") or one == ".." {
+      return Invalid("\"{api_version}\" isn't a group and a version, like apps/v1")
+    }
+  }
+  if parts.version == "" {
+    return Invalid("\"{api_version}\" isn't a group and a version, like apps/v1")
+  }
+  parts
+}
+
+private fn resources_in(text: String) -> List[jsonvalue.Value]! {
+  var out: List[jsonvalue.Value] = []
+  for v in yaml.parse_all(text) {
+    if v.is_null() {
+      continue
+    }
+    let items = (v.get("items") ?? jsonvalue.Null).as_array()
+    match items {
+      some(list) -> if text_at(v, "kind").ends_with("List") {
+        for one in list {
+          out.push(checked(one))
+        }
+        continue
+      }
+      none -> {}
+    }
+    out.push(checked(v))
+  }
+  out
+}
+
+private fn checked(v: jsonvalue.Value) -> jsonvalue.Value! {
+  let meta = v.get("metadata") ?? jsonvalue.Null
+  if text_at(v, "apiVersion") == "" or text_at(v, "kind") == "" or text_at(meta, "name") == "" {
+    return Invalid("a part of this file isn't a resource: it needs apiVersion, kind and metadata.name")
+  }
+  v
+}
+
+private fn result(v: jsonvalue.Value) -> FileResult {
+  let meta = v.get("metadata") ?? jsonvalue.Null
+  FileResult(text_at(v, "apiVersion"), text_at(v, "kind"), text_at(meta, "namespace"), text_at(meta, "name"), v)
+}
+
+// The same failure, saying which resource it's about.
+private fn about(e: Error, one: FileResult) -> Error {
+  var out = e
+  out.message = "{one.kind} {one.name}: {e.message}"
+  out
+}

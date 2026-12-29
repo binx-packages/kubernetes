@@ -1,0 +1,20 @@
+/*
+  tools/resources.bx: makes the types of resources/ from Kubernetes' published
+  description of its API. Run it without arguments, and it explains itself:
+
+    binx run tools/resources.bx
+*/
+
+import io
+import os
+import tools.making.commands
+
+fn main() {
+  match commands.run(os.args(), commands.Places()) {
+    ok(says) -> print(says)
+    err(e) -> {
+      io.print_error(e.message)
+      os.exit(1)
+    }
+  }
+}

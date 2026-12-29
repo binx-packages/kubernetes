@@ -1,0 +1,401 @@
+/*
+  testing/pretend.bx: a cluster in the program's own memory, for tests.
+
+    let cluster = kubernetes.pretend()?.cluster()
+
+  It speaks HTTP on a free port of this computer, so everything goes the way it does
+  with a real one: lists in pages, watches, patches, conflicts, finalizers. What it
+  hasn't got is what a cluster does with the resources: no pod runs, and a deployment
+  makes no replica sets. `set` says how things are instead.
+*/
+
+import calls.kind.{Kind}
+import cluster.cluster.{Cluster}
+import http
+import jsonvalue
+import net
+import process
+import resources.kinds
+import shared
+import streams.session.{CommandResult}
+import testing.state.{Call, Follower, Reply, State}
+import time
+import url
+import websocket
+import yaml
+
+// ================================================================ settings
+
+// A command that a test ran in a pretend pod.
+type Ran {
+  pod: String
+  namespace: String
+  container: String
+  command: List[String]
+  // What it was given to read.
+  input: String
+}
+
+// What a pretend cluster has beside its resources. Everything has a default.
+type Pretending {
+  // Your own kinds, for those that no definition adds.
+  kinds: List[Kind] = []
+  // The namespace of the clusters it gives.
+  namespace: String = "default"
+  // What the pods wrote, by "namespace/pod".
+  logs: Map[String, String] = {}
+  // Answers the commands of `exec`.
+  exec: (fn(Ran) -> CommandResult)? = none
+  // Where the ports of pods lead: a port of a pod, and one of this computer.
+  ports: Map[Int, Int] = {}
+  // The tokens that are good, and whose they are: for `check_token`.
+  tokens: Map[String, String] = {}
+  // What `can` says no to: "delete pods".
+  forbidden: List[String] = []
+  // Only requests with this token are answered. "": all.
+  #[Sensitive]
+  token: String = ""
+}
+
+// ================================================================ the cluster
+
+private enum Mail {
+  Asked(call: Call, answer: Channel[Reply])
+  Follows(path: String, follower: Follower)
+  Leaves(number: Int)
+  Changes(how: fn(State) -> State, done: Channel[Bool])
+  Told(answer: Channel[List[String]])
+}
+
+type Pretend {
+  port: Int
+  private mail: Channel[Mail]
+  private listener: net.Listener
+  private settings: Pretending
+  private numbers: shared.Number
+  private plain: Cluster
+
+  // A cluster for the program under test.
+  fn cluster(self) -> Cluster {
+    self.settings.token == "" ? self.plain : self.plain.with_token(self.settings.token)
+  }
+
+  // Puts resources there as they are, with their status: YAML, one or several.
+  fn set(self, manifests: String) -> ! {
+    var all: List[jsonvalue.Value] = []
+    for v in yaml.parse_all(manifests) {
+      if not v.is_null() {
+        all.push(v)
+      }
+    }
+    let namespace = self.settings.namespace
+    let wrong: Channel[String] = channel(1)
+    self.change(fn(s: State) -> State {
+      var out = s
+      for v in all {
+        out.seed(v, namespace) catch e {
+          wrong.send(e.message)
+          return s
+        }
+      }
+      wrong.send("")
+      out
+    })
+    let why = wrong.receive() ?? ""
+    if why != "" {
+      return Invalid(why)
+    }
+  }
+
+  // The next `times` requests fail this way. `wait_seconds` is what the cluster says
+  // about when to try again: 0 for nothing.
+  fn fail(self, code: Int, reason: String, message: String, times: Int, wait_seconds: Int) {
+    self.change(fn(s: State) -> State {
+      var out = s
+      out.failing.push(state.Failing(code, reason, message, wait_seconds, times))
+      out
+    })
+  }
+
+  // Forgets what happened until now: who follows from an older state hears "410 Gone".
+  fn forget(self) {
+    self.change(fn(s: State) -> State {
+      var out = s
+      out.forget()
+      out
+    })
+  }
+
+  // Ends every watch, as a cluster does now and then.
+  fn drop_watches(self) {
+    self.change(fn(s: State) -> State {
+      var out = s
+      out.drop()
+      out
+    })
+  }
+
+  // Tells every watch which state this is.
+  fn bookmark(self) {
+    self.change(fn(s: State) -> State {
+      s.bookmark()
+      s
+    })
+  }
+
+  // The requests that came: "GET /api/v1/namespaces/default/pods".
+  fn requests(self) -> List[String] {
+    let answer: Channel[List[String]] = channel(1)
+    self.mail.send(Told(answer))
+    answer.receive() ?? []
+  }
+
+  fn stop(self) {
+    self.listener.close_listener()
+    self.drop_watches()
+  }
+
+  private fn change(self, how: fn(State) -> State) {
+    let done: Channel[Bool] = channel(1)
+    self.mail.send(Changes(how, done))
+    let _ = done.receive()
+  }
+
+  // ================================================================ requests
+
+  fn answer(self, req: http.Request) -> http.Response {
+    let query = query_of(req.query_string)
+    if self.settings.token != "" and (req.header("Authorization") ?? "") != "Bearer {self.settings.token}" {
+      return said(Reply(401, state.status(401, "Unauthorized", "Unauthorized")))
+    }
+    let parts = req.path.split("/")
+    let part = parts.last() ?? ""
+    if req.path.starts_with("/api/v1/namespaces/") and parts.len() == 8 and parts[5] == "pods" and ["log", "exec", "attach", "portforward"].contains(part) {
+      return self.stream(req, query, part)
+    }
+    let small = (req.header("Accept") ?? "").contains("PartialObject")
+    if ["1", "true"].contains(query["watch"] ?? "") {
+      return self.watch(req.path, query, small)
+    }
+    self.ask(Call(req.method, req.path, query, req.body, req.header("Content-Type") ?? "", req.header("Accept") ?? ""))
+  }
+
+  private fn ask(self, call: Call) -> http.Response {
+    let answer: Channel[Reply] = channel(1)
+    self.mail.send(Asked(call, answer))
+    said(answer.receive() ?? Reply(500, ""))
+  }
+
+  private fn watch(self, path: String, query: Map[String, String], small: Bool) -> http.Response {
+    // What `fail` says is for a watch too.
+    let first = self.ask(Call("WATCH", path, query))
+    if first.code != 200 {
+      return first
+    }
+    let number = self.numbers.add(1)
+    let lines: Channel[String] = channel()
+    let end = time.now_ms() + ((query["timeoutSeconds"] ?? "").to_int() ?? 3_600) * 1_000
+    http.stream("application/json", fn(out: http.Stream) {
+      self.mail.send(Follows(path, Follower(number, none, query, small, lines)))
+      while out.alive() and time.now_ms() < end {
+        let left = end - time.now_ms()
+        match lines.receive_within(left < 250 ? left : 250) {
+          Message(line) -> out.write(line)
+          TimedOut -> {}
+          Closed -> break
+        }
+      }
+      self.mail.send(Leaves(number))
+    })
+  }
+
+  // ================================================================ logs, commands, ports
+
+  private fn stream(self, req: http.Request, query: Map[String, String], part: String) -> http.Response {
+    let steps = req.path.split("/")
+    let namespace = steps[4]
+    let pod = steps[6]
+    let there = self.ask(Call("GET", "/api/v1/namespaces/{namespace}/pods/{pod}"))
+    if there.code != 200 {
+      return there
+    }
+    if part == "log" {
+      return http.text(last_lines(self.settings.logs["{namespace}/{pod}"] ?? "", (query["tailLines"] ?? "").to_int() ?? -1))
+    }
+    if part == "portforward" {
+      let port = (query["ports"] ?? "").to_int() ?? 0
+      let to = self.settings.ports[port] ?? 0
+      return websocket.accept_with(req, websocket.Options(protocols: ["v4.channel.k8s.io"]), fn(ws: websocket.Socket) -> ! {
+        forward(ws, port, to)
+      })
+    }
+    var command: List[String] = []
+    for one in req.query_string.split("&") {
+      if one.starts_with("command=") {
+        command.push(url.decode(one.slice("command=".len(), one.len())))
+      }
+    }
+    let ran = Ran(pod, namespace, query["container"] ?? "", command, "")
+    let listens = (query["stdin"] ?? "") == "true"
+    let how = self.settings.exec
+    websocket.accept_with(req, websocket.Options(protocols: ["v5.channel.k8s.io"]), fn(ws: websocket.Socket) -> ! {
+      run(ws, ran, listens, how)
+    })
+  }
+}
+
+private fn last_lines(text: String, n: Int) -> String {
+  let lines = text.split("\n")
+  let end = text.ends_with("\n") ? lines.len() - 1 : lines.len()
+  if n < 0 or n >= end {
+    return text
+  }
+  lines.slice(end - n, lines.len()).join("\n")
+}
+
+// Reads what a command gets, until its end, and gives the answer of the test.
+private fn run(ws: websocket.Socket, ran: Ran, listens: Bool, how: (fn(Ran) -> CommandResult)?) -> ! {
+  var asked = ran
+  var input: List[Byte] = []
+  var more = listens
+  while more {
+    match ws.receive()? {
+      some(Binary(data)) -> match data.byte(0) {
+        0 -> input.append(data.slice(1, data.len()))
+        255 -> more = false
+        _ -> {}
+      }
+      _ -> return
+    }
+  }
+  asked.input = input.to_bytes().to_string_lossy()
+  let done = match how {
+    some(f) -> f(asked)
+    none -> CommandResult("", "no command runs in this pretend cluster: give it `exec`\n", 1)
+  }
+  ws.send_bytes("\u{1}{done.output}".to_bytes())
+  ws.send_bytes("\u{2}{done.complaints}".to_bytes())
+  let how_it_went = if done.code == 0 {
+    '{"status":"Success"}'
+  } else {
+    "\{\"status\":\"Failure\",\"reason\":\"NonZeroExitCode\",\"details\":\{\"causes\":[\{\"reason\":\"ExitCode\",\"message\":\"{done.code}\"\}]\}\}"
+  }
+  ws.send_bytes("\u{3}{how_it_went}".to_bytes())
+}
+
+// Between a WebSocket and a port of this computer.
+private fn forward(ws: websocket.Socket, port: Int, to: Int) -> ! {
+  for channel in 0..2 {
+    var hello: List[Byte] = [channel, port % 256, port / 256]
+    ws.send_bytes(hello.to_bytes())
+  }
+  let c = net.connect("127.0.0.1", to) catch e {
+    ws.send_bytes("\u{1}nobody listens on port {port}: {e.message}".to_bytes())
+    return
+  }
+  let back = spawn backwards(c, ws)
+  while true {
+    match ws.receive()? {
+      some(Binary(data)) -> {
+        let _ = c.write_bytes(data.slice(1, data.len()))
+      }
+      _ -> break
+    }
+  }
+  back.stop()
+  c.close()
+}
+
+private fn backwards(c: net.Conn, ws: websocket.Socket) {
+  while true {
+    match c.read_bytes() {
+      some(data) -> {
+        var out: List[Byte] = [0]
+        out.append(data)
+        let sent: Bool! = ws.send_bytes(out.to_bytes())
+        let _ = sent
+      }
+      none -> break
+    }
+  }
+  ws.close()
+}
+
+// ================================================================ underneath
+
+private fn said(r: Reply) -> http.Response {
+  let out = http.Response(r.code, "application/json", r.body, [], http.NotStreamed)
+  r.wait > 0 ? out.with_header("Retry-After", "{r.wait}") : out
+}
+
+private fn query_of(text: String) -> Map[String, String] {
+  var out: Map[String, String] = {}
+  for one in text.split("&") {
+    let at = one.find("=") ?? -1
+    if at > 0 {
+      out[url.decode(one.slice(0, at))] = url.decode(one.slice(at + 1, one.len()))
+    }
+  }
+  out
+}
+
+private fn all_kinds(p: Pretending) -> List[Kind] {
+  var all = kinds.known()
+  all.push(Kind("apiextensions.k8s.io", "v1", "CustomResourceDefinition", "customresourcedefinitions", false))
+  all.append(p.kinds)
+  all
+}
+
+// Keeps the state: one request after another.
+private fn keep(mail: Channel[Mail], start: State) {
+  var s = start
+  while true {
+    match mail.receive() {
+      some(m) -> match m {
+        Asked(call, answer) -> {
+          let r = s.answer(call)
+          answer.send(r)
+        }
+        Follows(path, f) -> s.follow(path, f)
+        Leaves(number) -> s.unfollow(number)
+        Changes(how, done) -> {
+          s = how(s)
+          done.send(true)
+        }
+        Told(answer) -> answer.send(s.calls)
+      }
+      none -> return
+    }
+  }
+}
+
+private fn accept(p: Pretend) {
+  while true {
+    match p.listener.accept() {
+      some(c) -> http.start_plain(c, 0, p.answer)
+      none -> return
+    }
+  }
+}
+
+private fn stop_with(owner: Process, p: Pretend) {
+  let _ = owner.wait()
+  p.stop()
+}
+
+// A pretend cluster, until the process that asked for it ends.
+fn pretend() -> Pretend! {
+  pretend_with(Pretending())
+}
+
+fn pretend_with(settings: Pretending) -> Pretend! {
+  let mail: Channel[Mail] = channel()
+  let start = State(all_kinds(settings), tokens: settings.tokens, forbidden: settings.forbidden)
+  let listener = net.listen_on("127.0.0.1", 0)
+  let plain = cluster.at("http://127.0.0.1:{listener.port}")?.in_namespace(settings.namespace)
+  let ready = Pretend(listener.port, mail, listener, settings, shared.number(0), plain)
+  spawn keep(mail, start)
+  spawn accept(ready)
+  spawn stop_with(process.current(), ready)
+  ready
+}

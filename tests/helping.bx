@@ -1,0 +1,186 @@
+/*
+  tests/helping.bx: servers that answer what a test wants, for what a pretend cluster
+  doesn't do: wrong answers, lost connections, TLS.
+*/
+
+import cluster.cluster.{Cluster}
+import env
+import fs
+import http
+import net
+import shared
+import tls
+import x509
+
+// Serves with `handler` on a free port, and gives the port.
+fn serve(handler: fn(http.Request) -> http.Response) -> Int! {
+  let listener = net.listen_on("127.0.0.1", 0)
+  spawn accept(listener, handler)
+  listener.port
+}
+
+private fn accept(listener: net.Listener, handler: fn(http.Request) -> http.Response) {
+  while true {
+    match listener.accept() {
+      some(c) -> http.start_plain(c, 0, handler)
+      none -> return
+    }
+  }
+}
+
+// A cluster whose answers a test gives.
+fn answering(handler: fn(http.Request) -> http.Response) -> Cluster! {
+  cluster.at("http://127.0.0.1:{serve(handler)}")
+}
+
+// Gives the answers one after another, and the last one again and again.
+fn in_turn(answers: List[http.Response]) -> fn(http.Request) -> http.Response {
+  let count = shared.number(0)
+  fn(_req: http.Request) -> http.Response {
+    let n = count.add(1) - 1
+    answers[n < answers.len() ? n : answers.len() - 1]
+  }
+}
+
+fn json(code: Int, body: String) -> http.Response {
+  http.Response(code, "application/json", body, [], http.NotStreamed)
+}
+
+fn refusal(code: Int, reason: String, message: String) -> http.Response {
+  json(code, "\{\"kind\":\"Status\",\"status\":\"Failure\",\"reason\":\"{reason}\",\"message\":\"{message}\",\"code\":{code}\}")
+}
+
+// Nothing listens there.
+fn closed_port() -> Int! {
+  let listener = net.listen_on("127.0.0.1", 0)
+  listener.close_listener()
+  listener.port
+}
+
+// This test sees no kubeconfig and no cluster of the computer it runs on.
+fn alone() -> String! {
+  let home = "{fs.temp_dir()}/home"
+  if not fs.exists(home) {
+    fs.make_dir(home)
+  }
+  env.set("HOME", home)
+  env.set("KUBECONFIG", "")
+  env.set("KUBERNETES_SERVICE_HOST", "")
+  env.set("KUBERNETES_SERVICE_PORT", "")
+  home
+}
+
+// ================================================================ TLS
+
+// The files of an authority, a server's certificate for `name`, and a program's.
+type Certs {
+  authority: String
+  server: String
+  server_key: String
+  client: String
+  client_key: String
+}
+
+fn certs(name: String) -> Certs! {
+  let folder = fs.temp_dir()
+  let key = x509.generate_p256()
+  let authority = x509.self_signed(x509.ca_template("Montreal Test CA", 30), key)
+  let server_key = x509.generate_p256()
+  let server = x509.issue(x509.server_template([name], 10), server_key.public_key(), authority, key)
+  let client_key = x509.generate_p256()
+  let client = x509.issue(x509.client_template("cafe-admin", 10), client_key.public_key(), authority, key)
+  let at = "{folder}/{name}"
+  let out = Certs("{at}-ca.pem", "{at}.pem", "{at}-key.pem", "{at}-client.pem", "{at}-client-key.pem")
+  fs.write(out.authority, authority.pem())
+  fs.write(out.server, server.pem())
+  fs.write(out.server_key, server_key.pem())
+  fs.write(out.client, client.pem())
+  fs.write(out.client_key, client_key.pem())
+  out
+}
+
+/*
+  A door with TLS before a server without it: gives its port. With `clients`, only who
+  has a certificate of that authority comes in.
+*/
+fn encrypted(c: Certs, to: Int, clients: Bool) -> Int! {
+  let listener = clients ? tls.listen_clients(0, c.server, c.server_key, c.authority) : tls.listen_on("127.0.0.1", 0, c.server, c.server_key)
+  spawn accept_tls(listener, to)
+  listener.tcp.port
+}
+
+private fn accept_tls(listener: tls.Listener, to: Int) {
+  while true {
+    match listener.accept() {
+      some(c) -> spawn between(c, to)
+      none -> return
+    }
+  }
+}
+
+private fn between(c: tls.Conn, to: Int) {
+  let inside = net.connect("127.0.0.1", to) catch _ {
+    c.close()
+    return
+  }
+  let back = spawn backwards(inside, c)
+  while true {
+    match c.read_bytes() {
+      some(data) -> {
+        let _ = inside.write_bytes(data)
+      }
+      none -> break
+    }
+  }
+  let _ = back
+  inside.close()
+}
+
+private fn backwards(inside: net.Conn, c: tls.Conn) {
+  while true {
+    match inside.read_bytes() {
+      some(data) -> {
+        let _ = c.write_bytes(data)
+      }
+      none -> break
+    }
+  }
+  c.close()
+}
+
+// ================================================================ servers that say exact bytes
+
+/*
+  Hears one connection after another, and answers each with the next of `answers`: a
+  list of what is sent, each piece after something has arrived. What came is in `heard`.
+*/
+type Script {
+  port: Int
+  heard: Channel[String]
+}
+
+fn script(answers: List[List[Bytes]]) -> Script! {
+  let listener = net.listen_on("127.0.0.1", 0)
+  let heard: Channel[String] = channel()
+  spawn play(listener, answers, heard)
+  Script(listener.port, heard)
+}
+
+private fn play(listener: net.Listener, answers: List[List[Bytes]], heard: Channel[String]) {
+  for pieces in answers {
+    match listener.accept() {
+      some(c) -> {
+        for piece in pieces {
+          let came: Bytes?! = c.read_bytes_within(2_000)
+          match came {
+            ok(some(data)) -> heard.send(data.to_string_lossy())
+            _ -> heard.send("")
+          }
+          let _ = c.write_bytes(piece)
+        }
+        c.close()
+      }
+      none -> return
+    }
+  }
+}

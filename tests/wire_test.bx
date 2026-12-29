@@ -1,0 +1,187 @@
+import cluster.cluster.{Ask, Cluster}
+import cluster.identity.{Identity}
+import http
+import net
+import tests.helping
+
+fn why(got: http.Response!) -> String {
+  match got {
+    ok(r) -> r.body
+    err(e) -> e.message
+  }
+}
+
+fn asked(c: Cluster) -> String {
+  why(c.with_attempts(1).ask(Ask(path: "/a")))
+}
+
+fn echo(req: http.Request) -> http.Response {
+  http.text("{req.method} {req.path} {req.header("Authorization") ?? "-"} {req.header("Host") ?? ""} {req.body}")
+}
+
+fn bytes(list: List[Byte]) -> Bytes {
+  list.to_bytes()
+}
+
+// ================================================================ TLS
+
+fn test_the_authority_of_the_kubeconfig_is_the_one_that_counts() -> ! {
+  let c = helping.certs("localhost")
+  let port = helping.encrypted(c, helping.serve(echo), false)
+  let good = cluster.at("https://localhost:{port}")?.with_ca(c.authority).with_token("t")
+  assert(asked(good).starts_with("GET /a Bearer t"))
+  let stranger = cluster.at("https://localhost:{port}")
+  assert(not asked(stranger).starts_with("GET"))
+}
+
+fn test_a_certificate_of_the_program() -> ! {
+  let c = helping.certs("localhost")
+  let port = helping.encrypted(c, helping.serve(echo), true)
+  let base = cluster.at("https://localhost:{port}")?.with_ca(c.authority)
+  assert(asked(base.with_identity(Identity(cert: c.client, key: c.client_key))).starts_with("GET /a"))
+  assert(not asked(base).starts_with("GET"))
+}
+
+fn test_a_server_with_another_name() -> ! {
+  let c = helping.certs("kube.example.com")
+  let port = helping.encrypted(c, helping.serve(echo), false)
+  let base = cluster.at("https://127.0.0.1:{port}")?.with_ca(c.authority)
+  assert(not asked(base).starts_with("GET"))
+  assert_eq(asked(base.with_server_name("kube.example.com").with_token("t")), "GET /a Bearer t 127.0.0.1:{port} ")
+  assert(asked(base.with_server_name("other.example.com")).starts_with("can't connect to 127.0.0.1:{port}: "))
+
+  // With a body, and more than one answer's worth of settings.
+  let r = base.with_server_name("kube.example.com").ask(Ask("PUT", "/b", {}, "\{\}"))
+  assert(r.body.starts_with("PUT /b - "))
+  assert(r.body.ends_with(" \{\}"))
+}
+
+// ================================================================ a proxy
+
+/*
+  A proxy that hears the pieces of `hello`, answers each with the next of `says`, and
+  then passes everything on to `to`.
+*/
+fn proxy(says: List[Bytes], heard: Channel[Bytes], to: Int) -> Int! {
+  let listener = net.listen_on("127.0.0.1", 0)
+  spawn pass(listener, says, heard, to)
+  listener.port
+}
+
+fn pass(listener: net.Listener, says: List[Bytes], heard: Channel[Bytes], to: Int) {
+  let c = listener.accept() ?? panic("no visitor")
+  for one in says {
+    heard.send(c.read_bytes() ?? "gone".to_bytes())
+    let _ = c.write_bytes(one)
+  }
+  if to == 0 {
+    c.close()
+    return
+  }
+  let inside = net.connect("127.0.0.1", to) ?? panic("no server")
+  spawn copy(inside, c)
+  copy(c, inside)
+}
+
+fn copy(from: net.Conn, to: net.Conn) {
+  while true {
+    match from.read_bytes() {
+      some(data) -> {
+        let _ = to.write_bytes(data)
+      }
+      none -> break
+    }
+  }
+  to.close()
+}
+
+fn test_an_http_proxy_makes_a_tunnel() -> ! {
+  let heard: Channel[Bytes] = channel()
+  let to = helping.serve(echo)
+  let port = proxy(["HTTP/1.1 200 OK\r\n\r\n".to_bytes()], heard, to)
+  let c = cluster.at("http://kube.example.com:6443")?.with_proxy("http://ada:p%40ss@127.0.0.1:{port}/")
+  assert_eq(asked(c), "GET /a - kube.example.com:6443 ")
+  let hello = (heard.receive() ?? "".to_bytes()).to_string_lossy()
+  assert(hello.starts_with("CONNECT kube.example.com:6443 HTTP/1.1\r\n"))
+  assert(hello.contains("Proxy-Authorization: Basic YWRhOnBAc3M=\r\n"))
+}
+
+fn test_a_proxy_for_an_address_of_version_six() -> ! {
+  let heard: Channel[Bytes] = channel()
+  let port = proxy(["HTTP/1.1 200 OK\r\n\r\n".to_bytes()], heard, helping.serve(echo))
+  let c = cluster.at("http://[2001:db8::1]:6443")?.with_proxy("http://127.0.0.1:{port}")
+  assert(asked(c).starts_with("GET /a"))
+  let hello = (heard.receive() ?? "".to_bytes()).to_string_lossy()
+  assert(hello.starts_with("CONNECT [2001:db8::1]:6443 HTTP/1.1\r\n"))
+  assert(not hello.contains("Proxy-Authorization"))
+}
+
+fn test_a_proxy_that_refuses() -> ! {
+  let heard: Channel[Bytes] = channel()
+  let port = proxy(["HTTP/1.1 407 Who are you\r\nContent-Length: 0\r\n\r\n".to_bytes()], heard, 0)
+  let c = cluster.at("http://kube.example.com:6443")?.with_proxy("http://ada:hunter2@127.0.0.1:{port}")
+  assert_eq(asked(c), "the proxy 127.0.0.1:{port}: it refused, with HTTP 407")
+  assert(asked(c.with_proxy("http://127.0.0.1:{helping.closed_port()}")).starts_with("can't connect to the proxy 127.0.0.1:"))
+}
+
+fn test_a_proxy_that_is_not_one() -> ! {
+  let c = cluster.at("http://kube.example.com:6443")
+  assert_eq(asked(c.with_proxy("ftp://ada:hunter2@proxy.example.com")), "a proxy is http:// or socks5://, and this one isn't: ftp://proxy.example.com")
+  assert_eq(asked(c.with_proxy("http://proxy.example.com:99999")), "the proxy's address isn't one: http://proxy.example.com:99999")
+  assert(asked(c.with_proxy("proxy.example.com")).starts_with("a proxy is http:// or socks5://"))
+  assert(asked(c.with_proxy("http://proxy.example.com").public_only()).starts_with("public_only can't check kube.example.com"))
+  assert(asked(cluster.at("http://127.0.0.1:1")?.with_server_name("x").public_only()) != "")
+}
+
+fn test_a_socks_proxy() -> ! {
+  let heard: Channel[Bytes] = channel()
+  let to = helping.serve(echo)
+  let port = proxy([bytes([5, 0]), bytes([5, 0, 0, 1, 127, 0, 0, 1, 0, 80])], heard, to)
+  let c = cluster.at("http://kube.example.com:6443")?.with_proxy("socks5://127.0.0.1:{port}")
+  assert(asked(c).starts_with("GET /a"))
+  assert_eq(heard.receive() ?? bytes([]), bytes([5, 1, 0]))
+  var wanted: List[Byte] = [5, 1, 0, 3, 16]
+  wanted.append("kube.example.com".to_bytes())
+  wanted.append([25, 43])
+  assert_eq(heard.receive() ?? bytes([]), bytes(wanted))
+}
+
+fn test_a_socks_proxy_that_knows_its_people() -> ! {
+  let heard: Channel[Bytes] = channel()
+  var six: List[Byte] = [5, 0, 0, 4]
+  six.append(List.filled(18, 0))
+  let port = proxy([bytes([5, 2]), bytes([1, 0]), bytes(six)], heard, helping.serve(echo))
+  let c = cluster.at("http://kube.example.com:6443")?.with_proxy("socks5h://ada:pw@127.0.0.1:{port}")
+  assert(asked(c).starts_with("GET /a"))
+  let _ = heard.receive()
+  assert_eq(heard.receive() ?? bytes([]), bytes([1, 3, 97, 100, 97, 2, 112, 119]))
+
+  // One that names itself with a text.
+  let named = proxy([bytes([5, 0]), bytes([5, 0, 0, 3, 2, 104, 105, 0, 80])], heard, helping.serve(echo))
+  assert(asked(c.with_proxy("socks5://127.0.0.1:{named}")).starts_with("GET /a"))
+}
+
+fn socks_says(says: List[Bytes], user: String) -> String! {
+  let port = proxy(says, channel(), 0)
+  let said = asked(cluster.at("http://kube.example.com:6443")?.with_proxy("socks5://{user}127.0.0.1:{port}"))
+  said.replace("the proxy 127.0.0.1:{port}: ", "")
+}
+
+fn test_a_socks_proxy_that_refuses() -> ! {
+  assert_eq(socks_says([bytes([5, 255])], ""), "it wants a name and a password")
+  assert_eq(socks_says([bytes([5, 255])], "ada:pw@"), "it takes no name and password")
+  assert_eq(socks_says([bytes([5, 2]), bytes([1, 1])], "ada:pw@"), "it refused the name and the password")
+  assert_eq(socks_says([bytes([5, 0]), bytes([5, 5, 0, 1])], ""), "it can't reach the server (SOCKS answer 5)")
+  assert_eq(socks_says([bytes([5])], ""), "it closed the connection")
+  assert_eq(socks_says([], "{"a".repeat(300)}@"), "a name is longer than SOCKS allows")
+}
+
+// ================================================================ connections that end
+
+fn test_a_connection_that_ends_without_an_answer() -> ! {
+  let s = helping.script([["".to_bytes()]])
+  let c = cluster.at("http://127.0.0.1:{s.port}")?.with_server_name("any")
+  assert_eq(asked(c), "127.0.0.1:{s.port} closed the connection without answering")
+  let odd = helping.script([["nonsense\r\n\r\n".to_bytes()]])
+  assert(asked(cluster.at("http://127.0.0.1:{odd.port}")?.with_server_name("any")) != "")
+}

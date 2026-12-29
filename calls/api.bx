@@ -1,0 +1,538 @@
+/*
+  calls/api.bx: all the resources of one kind, and what can be done with them.
+
+  `cluster.pods()` gives an `Api[Pod]`. It's a plain value: each setting gives a
+  changed copy, and the calls don't change it.
+
+    let web = cluster.pods().in_namespace("montreal").labels(\{"app": "web"\})
+    for pod in web.list() \{ ... \}
+*/
+
+import calls.form.{Form, Listed, Seen}
+import calls.kind.{Kind}
+import calls.listing
+import calls.target.{Checking, Deleting, Target}
+import cluster.cluster.{Cluster}
+import json
+import jsonpatch
+import jsonvalue
+import calls.scaling.{Scale}
+import resources.core_v1.{ObjectReference}
+import resources.meta_v1.{LabelSelector, ObjectMeta, OwnerReference}
+import retry
+import watching.store.{Keeping, Store}
+import watching.stream.{Change, Watching}
+import watching.waiting
+
+// How a patch is written.
+enum PatchType {
+  // The members to change, and `null` for those to remove (RFC 7386).
+  PatchMerge = "application/merge-patch+json"
+  // The same, and lists such as containers are joined by their names. Not for custom
+  // resources.
+  PatchStrategic = "application/strategic-merge-patch+json"
+  // A list of steps (RFC 6902).
+  PatchJson = "application/json-patch+json"
+  // What this program wants to be so, whoever else changes the rest.
+  PatchApply = "application/apply-patch+yaml"
+}
+
+type Api[T] {
+  target: Target
+  form: Form[T]
+
+  // ================================================================ which ones
+
+  // Those of this namespace, instead of the cluster's.
+  fn in_namespace(self, name: String) -> Api[T] {
+    var a = self
+    a.target.namespace = name
+    a
+  }
+
+  // Those of all namespaces: for `list`, `watch` and `store`.
+  fn everywhere(self) -> Api[T] {
+    self.in_namespace("")
+  }
+
+  // Only those with these labels.
+  fn labels(self, labels: Map[String, String]) -> Api[T] {
+    var a = self
+    match target.labels_text(labels) {
+      ok(text) -> a.target.labels = text
+      err(e) -> a.target.problem = e.message
+    }
+    a
+  }
+
+  // `labels`, as Kubernetes writes it: "app=web,tier in (front,back),!old".
+  fn labels_matching(self, selector: String) -> Api[T] {
+    var a = self
+    a.target.labels = selector
+    a
+  }
+
+  // Only those that a deployment's or a service's selector takes.
+  fn selected_by(self, selector: LabelSelector) -> Api[T] {
+    var a = self
+    match target.selector_text(selector) {
+      ok(text) -> a.target.labels = text
+      err(e) -> a.target.problem = e.message
+    }
+    a
+  }
+
+  // Only those with these fields: "status.phase=Running,spec.nodeName=node-1". A
+  // cluster knows only a few for each kind.
+  fn fields(self, selector: String) -> Api[T] {
+    var a = self
+    a.target.fields = selector
+    a
+  }
+
+  // ================================================================ how
+
+  // How many a list asks for at once (500). 0: all of them in one answer.
+  fn page_size(self, n: Int) -> Api[T] {
+    var a = self
+    a.target.page = n < 0 ? 0 : n
+    a
+  }
+
+  // The most that `list` gives (a million): more is a failure.
+  fn at_most(self, n: Int) -> Api[T] {
+    var a = self
+    a.target.most = n
+    a
+  }
+
+  // Reads this state or a newer one (a `resourceVersion`). "0" is any that the server
+  // has in memory: quicker, and maybe a little old.
+  fn at_version(self, version: String) -> Api[T] {
+    var a = self
+    a.target.version = version
+    a
+  }
+
+  // Only checks what would change, and changes nothing.
+  fn dry_run(self) -> Api[T] {
+    var a = self
+    a.target.dry = true
+    a
+  }
+
+  // Who changes the fields, for server-side apply (`with_agent`'s name).
+  fn as_manager(self, name: String) -> Api[T] {
+    var a = self
+    a.target.manager = name
+    a
+  }
+
+  // Takes fields from who else set them, with `apply`.
+  fn force(self) -> Api[T] {
+    var a = self
+    a.target.force = true
+    a
+  }
+
+  // What the cluster does with a field that it doesn't know: "Strict" refuses it.
+  fn checking(self, how: Checking) -> Api[T] {
+    var a = self
+    a.target.checking = how
+    a
+  }
+
+  // A part of the resource that has its own address: "status", "ephemeralcontainers",
+  // "approval".
+  fn part(self, name: String) -> Api[T] {
+    var a = self
+    a.target.part = name
+    a
+  }
+
+  // The status: what a controller changes, apart from the rest.
+  fn status(self) -> Api[T] {
+    self.part("status")
+  }
+
+  // ================================================================ reading
+
+  // One of them. NotFound when there's none.
+  fn get(self, name: String) -> T! {
+    form.read(self.form, self.target.get(name, ""), self.target.kind)
+  }
+
+  // One of them, or none.
+  fn find(self, name: String) -> T?! {
+    let got: T! = self.get(name)
+    match got {
+      ok(v) -> return v
+      err(NotFound) -> return none
+      err(e) -> return e
+    }
+  }
+
+  // All of them, page after page.
+  fn list(self) -> List[T]! {
+    listing.everything(self.target, self.form)?.items
+  }
+
+  // `list`, with the state that it is: `metadata.resourceVersion`.
+  fn listed(self) -> Listed[T]! {
+    listing.everything(self.target, self.form)
+  }
+
+  // One page: at most `count`, from where another page's `metadata.continue` says; ""
+  // is the first.
+  fn page(self, count: Int, continue_: String) -> Listed[T]! {
+    listing.page(self.target, self.form, count, continue_)
+  }
+
+  // Gives each one to `give`, a page in memory at a time.
+  fn each(self, give: fn(T) -> !) -> ! {
+    listing.pages(self.target, self.form, fn(p: Listed[T]) -> ! {
+      for item in p.items {
+        give(item)
+      }
+    })
+  }
+
+  // ================================================================ writing
+
+  // Makes a new one, and gives it as it is now. Conflict when the name is taken.
+  fn create(self, value: T) -> T! {
+    let meta = self.form.meta
+    self.back(self.target.create(self.text(value), meta(value).namespace))
+  }
+
+  // Puts this in the place of what is there. With the `resourceVersion` that it was
+  // read with, Conflict when somebody changed it since.
+  fn replace(self, value: T) -> T! {
+    let of = self.form.meta
+    let meta = of(value)
+    self.back(self.target.replace(meta.name, self.text(value), meta.namespace))
+  }
+
+  /*
+    Changes one: reads it, gives it to `how`, and sends only what is different. Once
+    more from the start when somebody else was quicker. Fields that this package
+    doesn't know stay as they are. Nothing is sent when nothing changed.
+  */
+  fn change(self, name: String, how: fn(T) -> T!) -> T! {
+    let policy = retry.exponential(20).tries(10).longest(1_000).on([retry.Conflict])
+    policy.run(fn() -> T! {
+      let before = self.get(name)
+      let after = how(before) catch e {
+        return retry.give_up(e)
+      }
+      self.send_difference(before, after)
+    })
+  }
+
+  private fn send_difference(self, before: T, after: T) -> T! {
+    let old = jsonvalue.parse(self.text(before))
+    var difference = jsonpatch.make_merge(old, jsonvalue.parse(self.text(after)))
+    if difference.len() == 0 {
+      return before
+    }
+
+    // Only if it's still what was read.
+    let of = self.form.meta
+    let meta = of(before)
+    let changed = (difference.get("metadata") ?? jsonvalue.empty_object()).with("resourceVersion", jsonvalue.string(meta.resourceVersion))
+    difference = difference.with("metadata", changed)
+    self.back(self.target.patch(meta.name, difference.encode(), PatchMerge.text(), meta.namespace))
+  }
+
+  // `change`, or `create` when there's none yet: with what `how` makes of `start`.
+  fn create_or_change(self, start: T, how: fn(T) -> T!) -> T! {
+    let of = self.form.meta
+    let meta = of(start)
+    let mine = meta.namespace == "" ? self : self.in_namespace(meta.namespace)
+    let there: T?! = mine.find(meta.name)
+    match there? {
+      some(_) -> mine.change(meta.name, how)
+      none -> mine.create(how(start)) catch Conflict {
+        // Somebody made it meanwhile.
+        mine.change(meta.name, how)
+      }
+    }
+  }
+
+  /*
+    Says what this program wants of a resource, whether it's there or not (server-side
+    apply). Conflict when another program set a field differently: `force` takes it.
+  */
+  fn apply(self, value: T) -> T! {
+    let of = self.form.meta
+    let meta = of(value)
+    self.back(self.target.patch(meta.name, self.text(value), PatchApply.text(), meta.namespace))
+  }
+
+  // Changes the members that are in `change`: a Map, a type of yours.
+  fn merge(self, name: String, change: Json) -> T! {
+    not_hidden(change)
+    self.patch(name, PatchMerge, change)
+  }
+
+  // `merge`, which also joins lists such as containers, by their names.
+  fn merge_lists(self, name: String, change: Json) -> T! {
+    not_hidden(change)
+    self.patch(name, PatchStrategic, change)
+  }
+
+  // Changes one with the steps of a JSON Patch.
+  fn patch_steps(self, name: String, steps: jsonpatch.Patch) -> T! {
+    self.patch(name, PatchJson, steps.encode())
+  }
+
+  // A patch of any type, as text.
+  fn patch(self, name: String, type_: PatchType, text: String) -> T! {
+    self.back(self.target.patch(name, text, type_.text(), ""))
+  }
+
+  // ================================================================ deleting
+
+  // Deletes one. It may take a while to go: see `wait_until_gone`.
+  fn delete(self, name: String) -> ! {
+    self.delete_with(name, Deleting())
+  }
+
+  // `delete`, with settings.
+  fn delete_with(self, name: String, how: Deleting) -> ! {
+    let _ = self.target.delete(name, how)
+  }
+
+  // Deletes one if there's one: false when there wasn't.
+  fn delete_if_there(self, name: String) -> Bool! {
+    let gone: ! = self.delete(name)
+    match gone {
+      ok -> return true
+      err(NotFound) -> return false
+      err(e) -> return e
+    }
+  }
+
+  // Deletes all that `list` would give. Without a selector, that's everything in the
+  // namespace.
+  fn delete_all(self, how: Deleting) -> ! {
+    let _ = self.target.delete_all(how)
+  }
+
+  // ================================================================ how many
+
+  // How many copies there are, and should be.
+  fn scale(self, name: String) -> Scale! {
+    json.decode(self.part("scale").target.get(name, ""))
+  }
+
+  // Asks for so many copies.
+  fn scale_to(self, name: String, copies: Int) -> Scale! {
+    if copies < 0 {
+      return Invalid("there can't be {copies} copies")
+    }
+    let change = "\{\"spec\":\{\"replicas\":{copies}\}\}"
+    json.decode(self.part("scale").target.patch(name, change, PatchMerge.text(), ""))
+  }
+
+  // ================================================================ following
+
+  // Gives every change to `give`, until it fails: with what it failed. See `Watching`
+  // for what goes on underneath.
+  fn follow(self, how: Watching, give: fn(Change[T]) -> !) -> ! {
+    stream.follow(self.target, self.form, how, give)
+  }
+
+  // The changes, in a channel. The watch ends with `stop`, or with the process that
+  // asked for it.
+  fn watch(self) -> stream.Watch[T] {
+    self.watch_with(Watching())
+  }
+
+  fn watch_with(self, how: Watching) -> stream.Watch[T] {
+    stream.start(self.target, self.form, how)
+  }
+
+  // A copy of them in memory, kept up to date.
+  fn store(self) -> Store[T]! {
+    self.store_with(Keeping())
+  }
+
+  fn store_with(self, how: Keeping[T]) -> Store[T]! {
+    store.start(self.target, self.form, how)
+  }
+
+  // Waits at most `ms` until one is as `wanted` says: `kubernetes.pod_is_ready`, or a
+  // function of yours. One that isn't there yet is waited for.
+  fn wait_for(self, name: String, ms: Int, wanted: fn(T) -> Bool) -> T! {
+    let found: T? = waiting.until(self.target, self.form, name, ms, fn(now: T?) -> Bool {
+      match now {
+        some(v) -> wanted(v)
+        none -> false
+      }
+    })
+    match found {
+      some(v) -> v
+      none -> NotFound("{self.target.kind.kind} {name} is gone")
+    }
+  }
+
+  // Waits at most `ms` until there's none of that name.
+  fn wait_until_gone(self, name: String, ms: Int) -> ! {
+    let _: T? = waiting.until(self.target, self.form, name, ms, fn(now: T?) -> Bool {
+      match now {
+        some(_) -> false
+        none -> true
+      }
+    })
+  }
+
+  // ================================================================ values
+
+  // Only the metadata of each one: quicker for long lists.
+  fn only_metadata(self) -> Api[Partial] {
+    var t = self.target
+    t.only_metadata = true
+    Api(t, partial_form())
+  }
+
+  // The manifest of a value, as it's sent.
+  fn text(self, value: T) -> String {
+    form.write(self.form, value, self.target.kind)
+  }
+
+  // A value from a manifest in JSON.
+  fn parse(self, text: String) -> T! {
+    form.read(self.form, text, self.target.kind)
+  }
+
+  // What to write in the `ownerReferences` of something that goes away with `value`.
+  fn owner(self, value: T) -> OwnerReference {
+    let of = self.form.meta
+    let meta = of(value)
+    let k = self.target.kind
+    OwnerReference(k.api_version(), true, true, k.kind, meta.name, meta.uid)
+  }
+
+  // Which resource it is, for an event about it.
+  fn reference(self, value: T) -> ObjectReference {
+    let of = self.form.meta
+    let meta = of(value)
+    let k = self.target.kind
+    ObjectReference(apiVersion: k.api_version(), kind: k.kind, name: meta.name, namespace: meta.namespace, uid: meta.uid, resourceVersion: meta.resourceVersion)
+  }
+
+  // Puts a name in the way of its deletion: see `with_finalizer`. Conflict when it
+  // changed since it was read.
+  fn add_finalizer(self, value: T, name: String) -> T! {
+    let of = self.form.meta
+    var names = of(value).finalizers
+    names.push(name)
+    self.set_finalizers(value, names)
+  }
+
+  fn remove_finalizer(self, value: T, name: String) -> T! {
+    let of = self.form.meta
+    var names: List[String] = []
+    for one in of(value).finalizers {
+      if one != name {
+        names.push(one)
+      }
+    }
+    self.set_finalizers(value, names)
+  }
+
+  private fn set_finalizers(self, value: T, names: List[String]) -> T! {
+    let of = self.form.meta
+    let meta = of(value)
+    let change = json.encode(FinalizerChange(FinalizerMeta(meta.resourceVersion, names)))
+    self.back(self.target.patch(meta.name, change, PatchMerge.text(), meta.namespace))
+  }
+
+  private fn back(self, text: String) -> T! {
+    form.read(self.form, text, self.target.kind)
+  }
+}
+
+private type FinalizerMeta {
+  resourceVersion: String
+  finalizers: List[String]
+}
+
+private type FinalizerChange {
+  metadata: FinalizerMeta
+}
+
+// A value with a secret in it (`#[Sensitive]`) is hidden when it becomes JSON by
+// itself: the cluster would get "[hidden]" for a password.
+private fn not_hidden(change: String) -> ! {
+  if change.contains("\"[hidden]\"") {
+    return Invalid("this change has a hidden secret in it: give `patch` the text of json.encode_with_secrets")
+  }
+}
+
+// ================================================================ only metadata
+
+// A resource of which only the metadata was asked for.
+type Partial {
+  metadata: ObjectMeta = ObjectMeta()
+}
+
+private fn partial_form() -> Form[Partial] {
+  let read = fn(text: String) -> Partial! {
+    json.decode(text)
+  }
+  let read_list = fn(text: String) -> Listed[Partial]! {
+    json.decode(text)
+  }
+  let read_seen = fn(text: String) -> Seen[Partial]! {
+    json.decode(text)
+  }
+  Form(read, read_list, read_seen, fn(v: Partial) => json.encode(v), fn(v: Partial) => v.metadata)
+}
+
+// ================================================================ types of resources
+
+/*
+  Makes a type a resource. For a custom one of yours:
+
+    #[kubernetes.Resource(group: "cafe.example.com", version: "v1", resource: "espressos")]
+    type Espresso \{
+      metadata: kubernetes.ObjectMeta = kubernetes.ObjectMeta()
+      spec: EspressoSpec = EspressoSpec()
+    \}
+
+  and `Espresso.on(cluster)` is its `Api[Espresso]`.
+*/
+#[Mark]
+type Resource {
+  group: String = ""
+  version: String = "v1"
+  // The type's name when it isn't said.
+  kind: String = ""
+  // The name in addresses, which is of several: "espressos".
+  resource: String = ""
+  namespaced: Bool = true
+  // Fields that hold a number or a text, with the field that they're in:
+  // "httpGet.port". Their type here is String.
+  numbers: List[String] = []
+  // Moments that need six decimals, written the same way.
+  precise: List[String] = []
+}
+
+extend #[Resource] {
+  // All of them in this cluster.
+  fn on(c: Cluster) -> Api[Self] {
+    let read = fn(text: String) -> Self! {
+      json.decode(text)
+    }
+    let read_list = fn(text: String) -> Listed[Self]! {
+      json.decode(text)
+    }
+    let read_seen = fn(text: String) -> Seen[Self]! {
+      json.decode(text)
+    }
+    let kind = Kind(Self.group, Self.version, Self.kind ?: Self.type_name, Self.resource, Self.namespaced, Self.numbers, Self.precise)
+    Api(Target(c, kind), Form(read, read_list, read_seen, fn(v: Self) => json.encode_with_secrets(v), fn(v: Self) => v.metadata))
+  }
+}

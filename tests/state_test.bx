@@ -1,0 +1,141 @@
+import jsonvalue
+import resources.kinds
+import testing.matching
+import testing.state.{Call, Reply, State}
+
+fn start() -> State {
+  State(kinds.known())
+}
+
+fn value(text: String) -> jsonvalue.Value {
+  jsonvalue.parse(text) ?? jsonvalue.string("not JSON: {text}")
+}
+
+fn said(r: Reply) -> String {
+  "{r.code} {(value(r.body).get("message") ?? jsonvalue.string("")).as_string() ?? ""}"
+}
+
+let PODS = "/api/v1/namespaces/default/pods"
+
+// ================================================================ where a path leads
+
+fn test_where_paths_lead() {
+  let s = start()
+  let wanted = {
+    "/api/v1/pods": "Pod - - -",
+    "/api/v1/namespaces/a/pods/b/status": "Pod a b status",
+    "/api/v1/namespaces/a/serviceaccounts/b/token": "ServiceAccount a b token",
+    "/api/v1/namespaces/a/events": "Event a - -",
+    "/api/v1/namespaces": "Namespace - - -",
+    "/api/v1/namespaces/a": "Namespace - a -",
+    "/api/v1/namespaces/a/status": "Namespace - a status",
+    "/apis/apps/v1/namespaces/a/deployments/b%20c": "Deployment a b c -",
+    "/apis/apps/v1/pods": "nowhere",
+    "/elsewhere": "nowhere",
+  }
+  for path in wanted.keys() {
+    let got = match s.place(path) {
+      some(p) -> "{p.kind.kind} {p.namespace ?: "-"} {p.name ?: "-"} {p.part ?: "-"}"
+      none -> "nowhere"
+    }
+    assert_eq(got, wanted[path])
+  }
+}
+
+fn test_what_it_refuses() {
+  var s = start()
+  let path = s.answer(Call("GET", "/elsewhere"))
+  assert_eq(said(path), "404 the server could not find the requested resource")
+  let method = s.answer(Call("TRACE", PODS))
+  assert_eq(method.code, 405)
+  let words = s.answer(Call("POST", PODS, {}, "nonsense"))
+  assert_eq(said(words), "400 the body isn't JSON")
+  let kind = s.answer(Call("POST", PODS, {}, '{"apiVersion":"v1","kind":"Node"}'))
+  assert_eq(said(kind), "400 Node in version \"v1\" cannot be handled as a Pod")
+  let nameless = s.answer(Call("POST", PODS, {}, '{"kind":"Pod"}'))
+  assert_eq(said(nameless), "422 Pod \"\" is invalid: metadata.name: Required value: name or generateName is required")
+  assert(nameless.body.contains('"field":"metadata.name"'))
+  let part = s.answer(Call("POST", "{PODS}/a/binding", {}, "\{\}"))
+  assert_eq(part.code, 404)
+  let nobody = s.answer(Call("PATCH", "{PODS}/a", {}, "\{\}", "application/merge-patch+json"))
+  assert_eq(said(nobody), "404 pods \"a\" not found")
+}
+
+fn test_names_by_chance_and_what_a_change_may_not_do() {
+  var s = start()
+  let made = s.answer(Call("POST", PODS, {}, '{"kind":"Pod","metadata":{"generateName":"web-"}}'))
+  assert_eq((value(made.body).path("metadata.name") ?? jsonvalue.Null).as_string(), "web-101")
+  let renamed = s.answer(Call("PUT", "{PODS}/web-101", {}, '{"metadata":{"name":"other"}}'))
+  assert_eq(said(renamed), "400 the name of the object (other) does not match the name on the URL (web-101)")
+  let step = s.answer(Call("PATCH", "{PODS}/web-101", {}, '[{"op":"remove","path":"/nothing"}]', "application/json-patch+json"))
+  assert_eq(step.code, 422)
+}
+
+fn test_the_past_has_an_end() {
+  var s = start()
+  let _ = s.answer(Call("POST", "/api/v1/namespaces/default/configmaps", {}, '{"kind":"ConfigMap","metadata":{"name":"m"}}'))
+  for i in 0..1_005 {
+    let _ = s.answer(Call("PATCH", "/api/v1/namespaces/default/configmaps/m", {}, "\{\"data\":\{\"n\":\"{i}\"\}\}", "application/merge-patch+json"))
+  }
+  assert_eq(s.past.len(), 1_000)
+  assert(s.oldest > 100)
+  let old = s.answer(Call("GET", PODS, {"limit": "1", "continue": "100:1"}))
+  assert_eq(old.code, 410)
+}
+
+fn test_several_owners() -> ! {
+  var s = start()
+  s.seed(value('{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a"}}'), "default")
+  s.seed(value('{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"b"}}'), "default")
+  let first = s.answer(Call("GET", "/api/v1/namespaces/default/configmaps/a"))
+  let second = s.answer(Call("GET", "/api/v1/namespaces/default/configmaps/b"))
+  let one = (value(first.body).path("metadata.uid") ?? jsonvalue.Null).as_string() ?? ""
+  let two = (value(second.body).path("metadata.uid") ?? jsonvalue.Null).as_string() ?? ""
+  s.seed(value("\{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":\{\"name\":\"p\",\"ownerReferences\":[\{\"uid\":\"{one}\"\},\{\"uid\":\"{two}\"\}]\}\}"), "default")
+
+  // It stays while it has one of them; and `Orphan` leaves it alone.
+  let _ = s.answer(Call("DELETE", "/api/v1/namespaces/default/configmaps/a"))
+  let left = s.answer(Call("GET", "{PODS}/p"))
+  assert(not left.body.contains(one))
+  let _ = s.answer(Call("DELETE", "/api/v1/namespaces/default/configmaps/b", {}, '{"propagationPolicy":"Orphan"}'))
+  let alone = s.answer(Call("GET", "{PODS}/p"))
+  assert(alone.body.contains('"ownerReferences":[]'))
+}
+
+fn test_seeding() -> ! {
+  var s = start()
+  s.seed(value('{"apiVersion":"v1","kind":"Pod","metadata":{"name":"p","namespace":"montreal"},"status":{"phase":"Running"}}'), "default")
+  s.seed(value('{"apiVersion":"v1","kind":"Pod","metadata":{"name":"p","namespace":"montreal"},"status":{"phase":"Failed"}}'), "default")
+  let p = s.answer(Call("GET", "/api/v1/namespaces/montreal/pods/p"))
+  assert(p.body.contains("Failed"))
+  let odd: ! = s.seed(value('{"apiVersion":"v9","kind":"Pod","metadata":{"name":"p"}}'), "default")
+  match odd {
+    ok -> assert(false)
+    err(e) -> assert_eq(e.message, "a pretend cluster has no Pod in v9, or it has no name")
+  }
+}
+
+// ================================================================ selectors
+
+fn test_labels() {
+  let v = value('{"metadata":{"labels":{"app":"web","tier":"front"}}}')
+  for good in ["", "app=web", "app==web,tier in (front, back)", "tier in (back,front)", "app!=api", "app", "!old", "tier notin (a,b)", "old notin (a)", "old!=x"] {
+    assert(matching.labels_match(v, good.replace(", ", ",")))
+  }
+  for bad in ["app=api", "tier in (a)", "old in (a)", "!app", "old", "app notin (web)", "app!=web", "app=web,tier=back"] {
+    assert(not matching.labels_match(v, bad))
+  }
+}
+
+fn test_fields() {
+  let v = value('{"metadata":{"name":"a"},"spec":{"n":5}}')
+  assert(matching.fields_match(v, "metadata.name=a,spec.n=5,status.phase!=Running"))
+  assert(not matching.fields_match(v, "metadata.name=b"))
+  assert(not matching.fields_match(v, "nonsense"))
+}
+
+fn test_joining_lists_by_name() {
+  let before = value('{"list":[{"name":"a","x":1},{"name":"b"}],"plain":[1],"gone":1,"port":[{"containerPort":80}]}')
+  let after = matching.joined(before, value('{"list":[{"name":"b","y":2},{"name":"c"}],"plain":[2],"gone":null,"new":{"k":null,"v":1},"port":[]}'))
+  assert_eq(after.encode(), '{"list":[{"name":"a","x":1},{"name":"b","y":2},{"name":"c"}],"plain":[2],"port":[],"new":{"v":1}}')
+}

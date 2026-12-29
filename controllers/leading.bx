@@ -1,0 +1,239 @@
+/*
+  controllers/leading.bx: of several copies of a program, only one works at a time.
+
+  They share a `Lease`. The one that has it renews it every few seconds; when it stops
+  doing so, another one takes it. No clock of another computer is believed: a lease is
+  over when it hasn't changed for its whole length, measured here.
+*/
+
+import calls.api.{Api}
+import cluster.cluster.{Cluster}
+import crypto
+import env
+import process
+import resources.coordination_v1.{Lease, LeaseSpec}
+import resources.meta_v1.{ObjectMeta}
+import time
+import watching.stream
+
+// How the leader is chosen. Everything but the lease's name has a default.
+type Leading {
+  // The name of the lease that the copies share, and its namespace ("" is the
+  // cluster's).
+  lease: String
+  namespace: String = ""
+  // The name of this copy: no two may have the same. By itself: the computer's name,
+  // and something by chance.
+  identity: String = ""
+  // How long after its last sign of life a leader counts as gone.
+  length_ms: Int = 15_000
+  // How long a leader tries to renew before it gives up: shorter than `length_ms`, so
+  // that it has stopped when another one starts.
+  give_up_ms: Int = 10_000
+  // How often a leader renews, and the others look.
+  every_ms: Int = 2_000
+  // Called with the name of each new leader.
+  on_leader: (fn(String))? = none
+}
+
+// What was seen of the lease, and since when.
+private type Observed {
+  lease: Lease? = none
+  since: Int = 0
+}
+
+/*
+  Waits until this copy is the leader, then runs `work`, in a process of its own. When
+  `work` ends, the lease is given back, and this ends the same way. When the lease is
+  lost, `work` is stopped at once: Unavailable.
+
+  After that, end the program: Kubernetes starts it again.
+*/
+fn lead(cluster: Cluster, how: Leading, work: fn() -> !) -> ! {
+  if how.lease == "" or how.every_ms < 1 or how.give_up_ms <= how.every_ms or how.length_ms <= how.give_up_ms {
+    return Invalid("a lease has a name, and its times grow: every_ms, give_up_ms, length_ms")
+  }
+  var mine = how
+  if mine.identity == "" {
+    mine.identity = "{env.get("HOSTNAME") ?? "program"}_{crypto.random_bytes(8).hex()}"
+  }
+  let leases = Lease.on(cluster).in_namespace(how.namespace ?: cluster.namespace)
+  let held = acquired(leases, mine)
+  leads(leases, mine, held, work)
+}
+
+// Waits for the lease, however long that takes.
+private fn acquired(leases: Api[Lease], how: Leading) -> Lease! {
+  var seen = Observed()
+  var leader = ""
+  while true {
+    let got: Taken! = take(leases, how, seen)
+    match got {
+      ok(t) -> {
+        seen = t.seen
+        let name = holder(t.seen.lease ?? Lease())
+        if name != leader and name != "" {
+          leader = name
+          tell(how, name)
+        }
+        match t.mine {
+          some(lease) -> return lease
+          none -> {}
+        }
+      }
+      err(e) -> match e.kind {
+        // Not allowed, and asking again won't change that.
+        Forbidden, Unauthorized, Invalid -> return e
+        _ -> {}
+      }
+    }
+    time.sleep(how.every_ms)
+  }
+}
+
+private type Taken {
+  seen: Observed
+  // The lease, when it's this copy's now.
+  mine: Lease?
+}
+
+private fn holder(l: Lease) -> String {
+  l.spec.holderIdentity ?? ""
+}
+
+private fn tell(how: Leading, name: String) {
+  match how.on_leader {
+    some(f) -> f(name)
+    none -> {}
+  }
+}
+
+// One try to take the lease.
+private fn take(leases: Api[Lease], how: Leading, before: Observed) -> Taken! {
+  let now = time.now()
+  let start = LeaseSpec(now, how.identity, (how.length_ms + 999) / 1_000, 0, renewTime: now)
+  let there = match leases.find(how.lease)? {
+    some(l) -> l
+    none -> {
+      let made = leases.create(Lease(ObjectMeta(name: how.lease), start)) catch Conflict {
+        // Another copy was quicker.
+        return Taken(before, none)
+      }
+      return Taken(Observed(made, time.now_ms()), made)
+    }
+  }
+
+  // Every change is a sign of life.
+  var seen = before
+  let last = (before.lease ?? Lease()).metadata.resourceVersion
+  if last != there.metadata.resourceVersion {
+    seen = Observed(there, time.now_ms())
+  }
+  let length = (there.spec.leaseDurationSeconds ?? 0) * 1_000
+  let who = holder(there)
+  if who != "" and who != how.identity and time.now_ms() - seen.since < length {
+    return Taken(seen, none)
+  }
+
+  var next = there
+  next.spec = start
+  next.spec.leaseTransitions = (there.spec.leaseTransitions ?? 0) + (who == how.identity ? 0 : 1)
+  let got = leases.replace(next) catch Conflict {
+    return Taken(seen, none)
+  }
+  Taken(Observed(got, time.now_ms()), got)
+}
+
+// ================================================================ while leading
+
+private fn leads(leases: Api[Lease], how: Leading, held: Lease, work: fn() -> !) -> ! {
+  let ended: Channel[!] = channel(1)
+  let worker = spawn works(work, ended)
+  let ending = spawn end_channel(worker, ended)
+  let guard = spawn stream.ends_with(process.current(), worker)
+  var lease = held
+  var renewed = time.now_ms()
+  while true {
+    match ended.receive_within(how.every_ms) {
+      Message(done) -> {
+        guard.stop()
+        give_back(leases, lease)
+        return done
+      }
+      Closed -> {
+        guard.stop()
+        give_back(leases, lease)
+        return Failed("the leader's work panicked")
+      }
+      TimedOut -> {}
+    }
+
+    // What is over in time counts, and no more than that.
+    let left = renewed + how.give_up_ms - time.now_ms()
+    let quick = leases_within(leases, left)
+    let kept: Lease! = renew(quick, how, lease)
+    match kept {
+      ok(l) -> {
+        lease = l
+        renewed = time.now_ms()
+      }
+      err(Conflict) -> {
+        // Somebody wrote to it: is it still ours?
+        let now: Lease! = quick.get(how.lease)
+        match now {
+          ok(l) -> if holder(l) == how.identity {
+            lease = l
+          } else {
+            tell(how, holder(l))
+            return lost(ending, guard, worker, "another copy has the lease now")
+          }
+          err(_) -> {}
+        }
+      }
+      err(_) -> {}
+    }
+    if time.now_ms() - renewed >= how.give_up_ms {
+      return lost(ending, guard, worker, "the lease couldn't be renewed for {how.give_up_ms} ms")
+    }
+  }
+}
+
+private fn lost(ending: Process, guard: Process, worker: Process, why: String) -> Error {
+  ending.stop()
+  guard.stop()
+  worker.stop()
+  let _ = worker.wait()
+  Unavailable("this copy leads no more: {why}")
+}
+
+private fn leases_within(leases: Api[Lease], ms: Int) -> Api[Lease] {
+  var quick = leases
+  quick.target.cluster = leases.target.cluster.with_timeout(ms < 100 ? 100 : ms).with_attempts(1)
+  quick
+}
+
+private fn renew(leases: Api[Lease], how: Leading, lease: Lease) -> Lease! {
+  var next = lease
+  next.spec.renewTime = time.now()
+  next.spec.leaseDurationSeconds = (how.length_ms + 999) / 1_000
+  leases.replace(next)
+}
+
+// So that another copy needn't wait. When it can't be done, it waits.
+private fn give_back(leases: Api[Lease], lease: Lease) {
+  var next = lease
+  next.spec.holderIdentity = ""
+  next.spec.leaseDurationSeconds = 1
+  next.spec.renewTime = time.now()
+  let _: Lease! = leases_within(leases, 5_000).replace(next)
+}
+
+private fn works(work: fn() -> !, ended: Channel[!]) {
+  let done: ! = work()
+  ended.send(done)
+}
+
+private fn end_channel(p: Process, ended: Channel[!]) {
+  let _ = p.wait()
+  ended.close()
+}

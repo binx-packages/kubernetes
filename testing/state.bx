@@ -1,0 +1,670 @@
+/*
+  testing/state.bx: what a pretend cluster knows, and how it answers: a plain value,
+  without a network and without processes (pretend.bx has those).
+*/
+
+import calls.kind.{Kind}
+import jsonpatch
+import jsonvalue
+import testing.matching
+import time
+import url
+
+type Call {
+  method: String
+  path: String
+  query: Map[String, String] = {}
+  body: String = ""
+  // What kind of patch the body is.
+  type: String = ""
+  // What the answer should be like.
+  accept: String = ""
+}
+
+type Reply {
+  code: Int
+  body: String
+  // In seconds, for `Retry-After`.
+  wait: Int = 0
+}
+
+// Who follows a list.
+type Follower {
+  number: Int
+  // none until the cluster has found where its path leads.
+  place: Place?
+  query: Map[String, String]
+  small: Bool
+  lines: Channel[String]
+}
+
+// Where a path leads.
+type Place {
+  kind: Kind
+  namespace: String = ""
+  name: String = ""
+  part: String = ""
+}
+
+private type Happened {
+  version: Int
+  place: Place
+  before: jsonvalue.Value
+  now: jsonvalue.Value
+}
+
+type Failing {
+  code: Int
+  reason: String
+  message: String
+  wait: Int
+  left: Int
+}
+
+type State {
+  kinds: List[Kind]
+  // By place: "/api/v1/pods/montreal/web".
+  things: Map[String, jsonvalue.Value] = {}
+  version: Int = 100
+  // What happened since `oldest`, for who follows from an older state.
+  past: List[Happened] = []
+  oldest: Int = 100
+  followers: List[Follower] = []
+  failing: List[Failing] = []
+  // What `can` says no to: "delete pods".
+  forbidden: List[String] = []
+  // The tokens that are good, and whose they are.
+  tokens: Map[String, String] = {}
+  // The calls that came: "GET /api/v1/pods".
+  calls: List[String] = []
+
+  // ================================================================ one call
+
+  var fn answer(self, c: Call) -> Reply {
+    self.calls.push("{c.method} {c.path}")
+    if self.failing.len() > 0 {
+      let f = self.failing[0]
+      self.failing[0].left -= 1
+      if self.failing[0].left == 0 {
+        self.failing.remove_at(0)
+      }
+      return Reply(f.code, status(f.code, f.reason, f.message), f.wait)
+    }
+    match c.path {
+      "/version" -> return Reply(200, '{"major":"1","minor":"38","gitVersion":"v1.38.0-pretend","platform":"binx/pretend"}')
+      "/readyz" -> return Reply(200, "ok")
+      "/api" -> return Reply(200, '{"kind":"APIVersions","versions":["v1"]}')
+      "/apis" -> return Reply(200, self.groups())
+      _ -> {}
+    }
+    match self.reviewed(c) {
+      some(r) -> return r
+      none -> {}
+    }
+    match self.kinds_at(c.path) {
+      some(text) -> return Reply(200, text)
+      none -> {}
+    }
+    match self.place(c.path) {
+      some(p) -> {
+        let r = self.serve(c, p)
+        r
+      }
+      none -> missing("the server could not find the requested resource")
+    }
+  }
+
+  private var fn serve(self, c: Call, p: Place) -> Reply {
+    match c.method {
+      "GET" -> p.name == "" ? self.list(c, p) : self.get(c, p)
+      "POST" -> self.create(c, p)
+      "PUT", "PATCH" -> self.change(c, p)
+      "WATCH" -> Reply(200, "")
+      "DELETE" -> p.name == "" ? self.delete_all(c, p) : self.delete(c, p)
+      _ -> Reply(405, status(405, "MethodNotAllowed", "the server does not allow this method on the requested resource"))
+    }
+  }
+
+  // ================================================================ where a path leads
+
+  // "/apis/apps/v1/namespaces/montreal/deployments/web/scale".
+  fn place(self, path: String) -> Place? {
+    for k in self.kinds {
+      let root = "{k.root()}/"
+      if not path.starts_with(root) {
+        continue
+      }
+      var steps: List[String] = []
+      for step in path.slice(root.len(), path.len()).split("/") {
+        steps.push(url.decode(step))
+      }
+      var namespace = ""
+      if k.namespaced and steps.len() >= 3 and steps[0] == "namespaces" {
+        namespace = steps[1]
+        steps = steps.slice(2, steps.len())
+      }
+
+      // "namespaces/montreal/events" isn't a part of the namespace.
+      let inside = k.resource == "namespaces" and steps.len() >= 3 and not ["status", "finalize"].contains(steps[2])
+      if steps[0] == k.resource and not inside {
+        return Place(k, namespace, steps.len() > 1 ? steps[1] : "", steps.slice(steps.len() > 2 ? 2 : steps.len(), steps.len()).join("/"))
+      }
+    }
+    none
+  }
+
+  private fn groups(self) -> String {
+    var names: List[String] = []
+    var out: List[jsonvalue.Value] = []
+    for k in self.kinds {
+      if k.group == "" or names.contains(k.group) {
+        continue
+      }
+      names.push(k.group)
+      var seen: List[String] = []
+      var versions: List[jsonvalue.Value] = []
+      for other in self.kinds {
+        if other.group == k.group and not seen.contains(other.version) {
+          seen.push(other.version)
+          versions.push(jsonvalue.object().string("groupVersion", other.api_version()).string("version", other.version).done())
+        }
+      }
+      out.push(jsonvalue.object().string("name", k.group).value("versions", jsonvalue.array(versions)).value("preferredVersion", versions[0]).done())
+    }
+    jsonvalue.object().string("kind", "APIGroupList").value("groups", jsonvalue.array(out)).done().encode()
+  }
+
+  // The kinds of the version at a path: "/apis/apps/v1".
+  private fn kinds_at(self, path: String) -> String? {
+    var out: List[jsonvalue.Value] = []
+    var version = ""
+    for k in self.kinds {
+      if k.root() == path {
+        version = k.api_version()
+        let verbs = jsonvalue.strings(["create", "delete", "deletecollection", "get", "list", "patch", "update", "watch"])
+        out.push(jsonvalue.object().string("name", k.resource).string("singularName", k.kind.lower()).bool("namespaced", k.namespaced).string("kind", k.kind).value("verbs", verbs).done())
+        out.push(jsonvalue.object().string("name", "{k.resource}/status").string("singularName", "").bool("namespaced", k.namespaced).string("kind", k.kind).value("verbs", jsonvalue.strings(["get"])).done())
+      }
+    }
+    if version == "" {
+      return none
+    }
+    jsonvalue.object().string("kind", "APIResourceList").string("groupVersion", version).value("resources", jsonvalue.array(out)).done().encode()
+  }
+
+  // Who may do what, and who somebody is.
+  private fn reviewed(self, c: Call) -> Reply? {
+    let body = jsonvalue.parse(c.body) ?? jsonvalue.Null
+    match c.path {
+      "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", "/apis/authorization.k8s.io/v1/subjectaccessreviews" -> {
+        let asked = "{text_at(body, "spec.resourceAttributes.verb")} {text_at(body, "spec.resourceAttributes.resource")}"
+        Reply(201, "\{\"status\":\{\"allowed\":{not self.forbidden.contains(asked)}\}\}")
+      }
+      "/apis/authentication.k8s.io/v1/selfsubjectreviews" -> Reply(201, '{"status":{"userInfo":{"username":"pretend-user","groups":["system:authenticated"]}}}')
+      "/apis/authentication.k8s.io/v1/tokenreviews" -> match self.tokens[text_at(body, "spec.token")] {
+        some(name) -> Reply(201, jsonvalue.object().value("status", jsonvalue.object().bool("authenticated", true).value("user", jsonvalue.object().string("username", name).done()).done()).done().encode())
+        none -> Reply(201, '{"status":{"authenticated":false}}')
+      }
+      _ -> none
+    }
+  }
+
+  // ================================================================ reading
+
+  private fn get(self, c: Call, p: Place) -> Reply {
+    match self.things[key(p)] {
+      some(v) -> Reply(200, (p.part == "scale" ? scale_of(v) : c.accept.contains("PartialObject") ? small(v) : v).encode())
+      none -> not_there(p)
+    }
+  }
+
+  // Those of a list, in the order of their names.
+  private fn chosen(self, p: Place, query: Map[String, String]) -> List[String] {
+    var out: List[String] = []
+    for one in self.things.keys() {
+      if self.is_chosen(p, query, one, self.things[one] ?? jsonvalue.Null) {
+        out.push(one)
+      }
+    }
+    out.sort()
+    out
+  }
+
+  private fn is_chosen(self, p: Place, query: Map[String, String], place: String, v: jsonvalue.Value) -> Bool {
+    if v.is_null() or not place.starts_with("{p.kind.root()}/{p.kind.resource}/{p.namespace == "" ? "" : p.namespace + "/"}") {
+      return false
+    }
+    matching.labels_match(v, query["labelSelector"] ?? "") and matching.fields_match(v, query["fieldSelector"] ?? "")
+  }
+
+  private fn list(self, c: Call, p: Place) -> Reply {
+    let all = self.chosen(p, c.query)
+    let limit = (c.query["limit"] ?? "").to_int() ?? 0
+
+    // The next page is "the state:where it starts".
+    var from = 0
+    let token = (c.query["continue"] ?? "").split(":")
+    if token.len() == 2 {
+      if (token[0].to_int() ?? 0) < self.oldest {
+        return Reply(410, status(410, "Expired", "The provided continue parameter is too old to display a consistent list result."))
+      }
+      from = token[1].to_int() ?? 0
+    }
+    from = from < all.len() ? from : all.len()
+    let to = limit > 0 and from + limit < all.len() ? from + limit : all.len()
+    var items: List[jsonvalue.Value] = []
+    for name in all.slice(from, to) {
+      let v = self.things[name] ?? jsonvalue.Null
+      items.push(c.accept.contains("PartialObject") ? small(v) : v.without("kind").without("apiVersion"))
+    }
+    var meta = jsonvalue.object().string("resourceVersion", "{self.version}")
+    if to < all.len() {
+      meta = meta.string("continue", "{self.version}:{to}").int("remainingItemCount", all.len() - to)
+    }
+    Reply(200, jsonvalue.object().string("kind", "{p.kind.kind}List").string("apiVersion", p.kind.api_version()).value("metadata", meta.done()).value("items", jsonvalue.array(items)).done().encode())
+  }
+
+  // ================================================================ changing
+
+  private var fn create(self, c: Call, p: Place) -> Reply {
+    match p.part {
+      "" -> {}
+      "eviction" -> return self.delete(Call("DELETE", c.path, c.query), Place(p.kind, p.namespace, p.name))
+      "token" -> return Reply(201, '{"status":{"token":"pretend-token-of-an-account","expirationTimestamp":"2030-01-01T00:00:00Z"}}')
+      _ -> return missing("the server could not find the requested resource")
+    }
+    var v = jsonvalue.parse(c.body) catch _ {
+      return Reply(400, status(400, "BadRequest", "the body isn't JSON"))
+    }
+    if text_at(v, "kind") != p.kind.kind {
+      return Reply(400, status(400, "BadRequest", "{text_at(v, "kind")} in version \"{text_at(v, "apiVersion")}\" cannot be handled as a {p.kind.kind}"))
+    }
+    var name = text_at(v, "metadata.name")
+    if name == "" and text_at(v, "metadata.generateName") != "" {
+      name = "{text_at(v, "metadata.generateName")}{self.version + 1}"
+    }
+    if name == "" {
+      return Reply(422, invalid(p, "", "metadata.name", "Required value: name or generateName is required"))
+    }
+    let place = Place(p.kind, p.namespace, name)
+    if self.things.has(key(place)) {
+      return Reply(409, status(409, "AlreadyExists", "{p.kind.text()} \"{name}\" already exists"))
+    }
+    self.put_new(place, v, c.query.has("dryRun"))
+  }
+
+  // Keeps something new, with what a cluster adds.
+  private var fn put_new(self, p: Place, v: jsonvalue.Value, dry: Bool) -> Reply {
+    var meta = v.get("metadata") ?? jsonvalue.empty_object()
+    meta = meta.with("name", jsonvalue.string(p.name)).with("uid", jsonvalue.string("uid-{self.version + 1}")).with("creationTimestamp", jsonvalue.string(moment()))
+    if p.kind.namespaced {
+      meta = meta.with("namespace", jsonvalue.string(p.namespace))
+    }
+    if v.has("spec") {
+      meta = meta.with("generation", jsonvalue.int(1))
+    }
+    let full = v.with("apiVersion", jsonvalue.string(p.kind.api_version())).with("kind", jsonvalue.string(p.kind.kind)).with("metadata", meta)
+    let kept = self.keep(p, jsonvalue.Null, full, dry)
+    Reply(201, kept.encode())
+  }
+
+  // The next state of a thing: gives it its version, and tells who follows. `Null` is
+  // one that isn't there.
+  private var fn keep(self, p: Place, before: jsonvalue.Value, now: jsonvalue.Value, dry: Bool) -> jsonvalue.Value {
+    if dry {
+      return now
+    }
+    self.version += 1
+    let last = now.is_null() ? before : now
+    let meta = (last.get("metadata") ?? jsonvalue.empty_object()).with("resourceVersion", jsonvalue.string("{self.version}"))
+    let full = last.with("metadata", meta)
+    if now.is_null() {
+      self.things.remove(key(p))
+    } else {
+      self.things[key(p)] = full
+      self.learn(full)
+    }
+
+    // At most a thousand steps back.
+    let news = Happened(self.version, p, before, now.is_null() ? full.with("deleted", jsonvalue.bool(true)) : full)
+    self.past.push(news)
+    if self.past.len() > 1_000 {
+      self.oldest = self.past[0].version
+      self.past.remove_at(0)
+    }
+    for f in self.followers {
+      match self.line(f, news) {
+        some(text) -> f.lines.send(text)
+        none -> {}
+      }
+    }
+    full
+  }
+
+  // A definition of a kind adds that kind.
+  private var fn learn(self, v: jsonvalue.Value) {
+    if text_at(v, "kind") != "CustomResourceDefinition" {
+      return
+    }
+    let versions = (v.path("spec.versions") ?? jsonvalue.Null).items()
+    for one in versions {
+      let k = Kind(text_at(v, "spec.group"), text_at(one, "name"), text_at(v, "spec.names.kind"), text_at(v, "spec.names.plural"), text_at(v, "spec.scope") != "Cluster")
+      if not self.kinds.contains(k) {
+        self.kinds.push(k)
+      }
+    }
+  }
+
+  private var fn change(self, c: Call, p: Place) -> Reply {
+    let before = match self.things[key(p)] {
+      some(v) -> v
+      none -> {
+        if c.type.starts_with("application/apply-patch") and p.part == "" {
+          let body = jsonvalue.parse(c.body) ?? jsonvalue.empty_object()
+          return self.put_new(p, body, c.query.has("dryRun"))
+        }
+        return not_there(p)
+      }
+    }
+    let base = p.part == "scale" ? scale_of(before) : before
+    let asked = jsonvalue.parse(c.body) ?? jsonvalue.Null
+    var next = match c.type {
+      "application/merge-patch+json" -> jsonpatch.merge(base, asked)
+      "application/json-patch+json" -> {
+        let made: jsonvalue.Value! = stepped(base, c.body)
+        made catch e {
+          return Reply(422, status(422, "Invalid", "the server rejected our request due to an error in our request: {e.message}"))
+        }
+      }
+      "application/strategic-merge-patch+json", "application/apply-patch+yaml" -> matching.joined(base, asked)
+      _ -> asked
+    }
+
+    // Only if it's still what was read, when the request says what that was.
+    let wanted = text_at(asked, "metadata.resourceVersion")
+    if wanted != "" and wanted != text_at(before, "metadata.resourceVersion") {
+      return Reply(409, status(409, "Conflict", "Operation cannot be fulfilled on {p.kind.text()} \"{p.name}\": the object has been modified; please apply your changes to the latest version and try again"))
+    }
+    if text_at(next, "metadata.name") != p.name {
+      return Reply(400, status(400, "BadRequest", "the name of the object ({text_at(next, "metadata.name")}) does not match the name on the URL ({p.name})"))
+    }
+
+    // Each address changes its own part.
+    next = match p.part {
+      "status" -> before.with("status", next.get("status") ?? jsonvalue.empty_object())
+      "scale" -> before.with("spec", (before.get("spec") ?? jsonvalue.empty_object()).with("replicas", next.path("spec.replicas") ?? jsonvalue.int(0)))
+      _ -> match before.get("status") {
+        some(old) -> next.with("status", old)
+        none -> next.without("status")
+      }
+    }
+    next = with_same_origin(before, next)
+    let full = self.settle(p, before, next, c.query.has("dryRun"))
+    Reply(200, (p.part == "scale" ? scale_of(full) : full).encode())
+  }
+
+  // Keeps what changed; lets go of what waited only for its finalizers.
+  private var fn settle(self, p: Place, before: jsonvalue.Value, now: jsonvalue.Value, dry: Bool) -> jsonvalue.Value {
+    if now.equals(before) {
+      return before
+    }
+    var next = now
+    if not (now.get("spec") ?? jsonvalue.Null).equals(before.get("spec") ?? jsonvalue.Null) {
+      let generation = (before.path("metadata.generation") ?? jsonvalue.int(0)).as_int() ?? 0
+      next = next.with("metadata", (next.get("metadata") ?? jsonvalue.empty_object()).with("generation", jsonvalue.int(generation + 1)))
+    }
+    if text_at(next, "metadata.deletionTimestamp") != "" and finalizers(next) == 0 {
+      return self.remove(p, next, dry)
+    }
+    self.keep(p, before, next, dry)
+  }
+
+  // ================================================================ deleting
+
+  private var fn delete(self, c: Call, p: Place) -> Reply {
+    let before = match self.things[key(p)] {
+      some(v) -> v
+      none -> return not_there(p)
+    }
+    let options = jsonvalue.parse(c.body) ?? jsonvalue.Null
+    let uid = text_at(options, "preconditions.uid")
+    let version = text_at(options, "preconditions.resourceVersion")
+    if uid != "" and uid != text_at(before, "metadata.uid") or version != "" and version != text_at(before, "metadata.resourceVersion") {
+      return Reply(409, status(409, "Conflict", "Operation cannot be fulfilled on {p.kind.text()} \"{p.name}\": the precondition failed"))
+    }
+    let dry = c.query.has("dryRun") or options.has("dryRun")
+    if finalizers(before) > 0 {
+      let meta = (before.get("metadata") ?? jsonvalue.empty_object()).with("deletionTimestamp", jsonvalue.string(moment()))
+      let marked = text_at(before, "metadata.deletionTimestamp") == "" ? self.keep(p, before, before.with("metadata", meta), dry) : before
+      return Reply(200, marked.encode())
+    }
+    let _ = self.remove(p, before, dry)
+    if not dry {
+      self.let_go(text_at(before, "metadata.uid"), text_at(options, "propagationPolicy") == "Orphan")
+    }
+    Reply(200, status(200, "", ""))
+  }
+
+  private var fn delete_all(self, c: Call, p: Place) -> Reply {
+    for one in self.chosen(p, c.query) {
+      let v = self.things[one] ?? jsonvalue.Null
+      let _ = self.delete(c, Place(p.kind, text_at(v, "metadata.namespace"), text_at(v, "metadata.name")))
+    }
+    Reply(200, status(200, "", ""))
+  }
+
+  private var fn remove(self, p: Place, last: jsonvalue.Value, dry: Bool) -> jsonvalue.Value {
+    self.keep(p, last, jsonvalue.Null, dry)
+  }
+
+  // What had that owner goes too, or stays alone.
+  private var fn let_go(self, uid: String, stays: Bool) {
+    for one in self.things.keys() {
+      let v = self.things[one] ?? jsonvalue.Null
+      var others: List[jsonvalue.Value] = []
+      let owners = (v.path("metadata.ownerReferences") ?? jsonvalue.Null).items()
+      for o in owners {
+        if text_at(o, "uid") != uid {
+          others.push(o)
+        }
+      }
+      if others.len() == owners.len() {
+        continue
+      }
+      let p = self.place_of(v)
+      if others.len() > 0 or stays {
+        let meta = (v.get("metadata") ?? jsonvalue.empty_object()).with("ownerReferences", jsonvalue.array(others))
+        let _ = self.keep(p, v, v.with("metadata", meta), false)
+      } else {
+        let _ = self.delete(Call("DELETE", ""), p)
+      }
+    }
+  }
+
+  private fn place_of(self, v: jsonvalue.Value) -> Place {
+    var kind = self.kinds[0]
+    for k in self.kinds {
+      if k.kind == text_at(v, "kind") and k.api_version() == text_at(v, "apiVersion") {
+        kind = k
+      }
+    }
+    Place(kind, text_at(v, "metadata.namespace"), text_at(v, "metadata.name"))
+  }
+
+  // Puts something there as it is, its status included.
+  var fn seed(self, v: jsonvalue.Value, namespace: String) -> ! {
+    var known = false
+    for k in self.kinds {
+      known = known or k.kind == text_at(v, "kind") and k.api_version() == text_at(v, "apiVersion")
+    }
+    if not known or text_at(v, "metadata.name") == "" {
+      return Invalid("a pretend cluster has no {text_at(v, "kind")} in {text_at(v, "apiVersion")}, or it has no name")
+    }
+    var p = self.place_of(v)
+    if p.kind.namespaced and p.namespace == "" {
+      p.namespace = namespace
+    }
+    match self.things[key(p)] {
+      some(before) -> {
+        let _ = self.settle(p, before, with_same_origin(before, v), false)
+      }
+      none -> {
+        let _ = self.put_new(p, v, false)
+      }
+    }
+  }
+
+  // ================================================================ following
+
+  // Lets somebody follow: what they missed comes first.
+  var fn follow(self, path: String, asked: Follower) {
+    var f = asked
+    f.place = self.place(path)
+    let from = (f.query["resourceVersion"] ?? "").to_int() ?? 0
+    if from == 0 {
+      for one in self.chosen(where_of(f), f.query) {
+        let v = self.things[one] ?? jsonvalue.Null
+        f.lines.send(told("ADDED", f, v))
+      }
+    } else if from < self.oldest {
+      f.lines.send("\{\"type\":\"ERROR\",\"object\":{status(410, "Expired", "too old resource version: {from} ({self.oldest})")}\}\n")
+      f.lines.close()
+      return
+    } else {
+      for news in self.past {
+        if news.version > from {
+          match self.line(f, news) {
+            some(text) -> f.lines.send(text)
+            none -> {}
+          }
+        }
+      }
+    }
+    self.followers.push(f)
+  }
+
+  var fn unfollow(self, number: Int) {
+    for i in 0..self.followers.len() {
+      if self.followers[i].number == number {
+        self.followers.remove_at(i)
+        return
+      }
+    }
+  }
+
+  // Tells who asked for it which state this is.
+  fn bookmark(self) {
+    for f in self.followers {
+      if (f.query["allowWatchBookmarks"] ?? "") == "true" {
+        f.lines.send("\{\"type\":\"BOOKMARK\",\"object\":\{\"kind\":\"{where_of(f).kind.kind}\",\"metadata\":\{\"resourceVersion\":\"{self.version}\"\}\}\}\n")
+      }
+    }
+  }
+
+  // Ends every watch, as a cluster does now and then.
+  var fn drop(self) {
+    for f in self.followers {
+      f.lines.close()
+    }
+    self.followers = []
+  }
+
+  // Nobody can go on from an older state than this one.
+  var fn forget(self) {
+    self.past = []
+    self.version += 1
+    self.oldest = self.version
+  }
+
+  // What a follower hears of it: one that isn't in their selection any more is gone.
+  private fn line(self, f: Follower, news: Happened) -> String? {
+    let place = key(news.place)
+    let gone = news.now.has("deleted")
+    let was = self.is_chosen(where_of(f), f.query, place, news.before)
+    let now = not gone and self.is_chosen(where_of(f), f.query, place, news.now)
+    if not was and not now {
+      return none
+    }
+    told(now ? (was ? "MODIFIED" : "ADDED") : "DELETED", f, news.now.without("deleted"))
+  }
+}
+
+private fn where_of(f: Follower) -> Place {
+  f.place ?? Place(Kind(kind: "", resource: ""))
+}
+
+private fn told(type_: String, f: Follower, v: jsonvalue.Value) -> String {
+  "\{\"type\":\"{type_}\",\"object\":{(f.small ? small(v) : v).encode()}\}\n"
+}
+
+// ================================================================ small questions
+
+private fn key(p: Place) -> String {
+  "{p.kind.root()}/{p.kind.resource}/{p.kind.namespaced ? p.namespace + "/" : ""}{p.name}"
+}
+
+private fn stepped(v: jsonvalue.Value, steps: String) -> jsonvalue.Value! {
+  jsonpatch.parse(steps)?.apply(v)
+}
+
+private fn moment() -> String {
+  "{time.now().iso().slice(0, 19)}Z"
+}
+
+private fn finalizers(v: jsonvalue.Value) -> Int {
+  (v.path("metadata.finalizers") ?? jsonvalue.Null).items().len()
+}
+
+private fn small(v: jsonvalue.Value) -> jsonvalue.Value {
+  jsonvalue.object().string("kind", "PartialObjectMetadata").string("apiVersion", "meta.k8s.io/v1").value("metadata", v.get("metadata") ?? jsonvalue.empty_object()).done()
+}
+
+// What a request can't change of where a thing comes from.
+private fn with_same_origin(before: jsonvalue.Value, now: jsonvalue.Value) -> jsonvalue.Value {
+  var meta = now.get("metadata") ?? jsonvalue.empty_object()
+  let old = before.get("metadata") ?? jsonvalue.empty_object()
+  for name in ["uid", "creationTimestamp", "deletionTimestamp", "generation", "namespace", "resourceVersion"] {
+    match old.get(name) {
+      some(v) -> meta = meta.with(name, v)
+      none -> meta = meta.without(name)
+    }
+  }
+  now.with("apiVersion", before.get("apiVersion") ?? jsonvalue.Null).with("kind", before.get("kind") ?? jsonvalue.Null).with("metadata", meta)
+}
+
+private fn scale_of(v: jsonvalue.Value) -> jsonvalue.Value {
+  let wanted = v.path("spec.replicas") ?? jsonvalue.int(1)
+  let there = v.path("status.replicas") ?? jsonvalue.int(0)
+  var labels: List[String] = []
+  let selector = v.path("spec.selector.matchLabels") ?? jsonvalue.Null
+  for name in selector.keys() {
+    labels.push("{name}={text_at(selector, name)}")
+  }
+  let state = jsonvalue.object().value("replicas", there).string("selector", labels.join(",")).done()
+  jsonvalue.object().string("kind", "Scale").string("apiVersion", "autoscaling/v1").value("metadata", v.get("metadata") ?? jsonvalue.empty_object()).value("spec", jsonvalue.object().value("replicas", wanted).done()).value("status", state).done()
+}
+
+private fn not_there(p: Place) -> Reply {
+  missing("{p.kind.text()} \"{p.name}\" not found")
+}
+
+private fn invalid(p: Place, name: String, field: String, why: String) -> String {
+  let cause = jsonvalue.object().string("reason", "FieldValueInvalid").string("message", why).string("field", field).done()
+  let full = jsonvalue.parse(status(422, "Invalid", "{p.kind.kind} \"{name}\" is invalid: {field}: {why}")) ?? jsonvalue.Null
+  full.with("details", jsonvalue.object().value("causes", jsonvalue.array([cause])).done()).encode()
+}
+
+// ================================================================ answers
+
+// Kubernetes' way to say how something went.
+fn status(code: Int, reason: String, message: String) -> String {
+  jsonvalue.object().string("kind", "Status").string("apiVersion", "v1").string("status", code < 400 ? "Success" : "Failure").string("message", message).string("reason", reason).int("code", code).done().encode()
+}
+
+private fn missing(message: String) -> Reply {
+  Reply(404, status(404, "NotFound", message))
+}
+
+private fn text_at(v: jsonvalue.Value, path: String) -> String {
+  (v.path(path) ?? jsonvalue.Null).as_string() ?? ""
+}

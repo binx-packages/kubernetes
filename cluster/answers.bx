@@ -1,0 +1,129 @@
+/*
+  cluster/answers.bx: what a cluster answers when it says no, as a failure with a kind.
+*/
+
+import http
+import json
+
+// Why a cluster refused, in its own words. `Other` is one that isn't in this list.
+enum Reason {
+  ReasonAlreadyExists = "AlreadyExists"
+  ReasonBadRequest = "BadRequest"
+  ReasonConflict = "Conflict"
+  ReasonExpired = "Expired"
+  ReasonForbidden = "Forbidden"
+  ReasonGone = "Gone"
+  ReasonInternalError = "InternalError"
+  ReasonInvalid = "Invalid"
+  ReasonMethodNotAllowed = "MethodNotAllowed"
+  ReasonNotAcceptable = "NotAcceptable"
+  ReasonNotFound = "NotFound"
+  ReasonRequestEntityTooLarge = "RequestEntityTooLarge"
+  ReasonServerTimeout = "ServerTimeout"
+  ReasonServiceUnavailable = "ServiceUnavailable"
+  ReasonTimeout = "Timeout"
+  ReasonTooManyRequests = "TooManyRequests"
+  ReasonUnauthorized = "Unauthorized"
+  ReasonUnsupportedMediaType = "UnsupportedMediaType"
+  ReasonOther = "Other"
+}
+
+private type Cause {
+  reason: String = ""
+  message: String = ""
+  field: String = ""
+}
+
+private type Details {
+  causes: List[Cause]? = none
+  retryAfterSeconds: Int? = none
+}
+
+// Kubernetes' `Status`: how it says that something went wrong.
+private type Status {
+  kind: String = ""
+  message: String = ""
+  reason: String = ""
+  code: Int = 0
+  details: Details? = none
+}
+
+// ================================================================ asking about a failure
+
+// Why the cluster refused: `Other` for a failure that isn't a cluster's answer.
+fn reason_of(e: Error) -> Reason {
+  Reason.from(e.fields["reason"] ?? "") catch ReasonOther
+}
+
+// ================================================================ making one
+
+/*
+  The failure for an answer whose status isn't 2xx. `what` is what was asked, for an
+  answer that says nothing about itself. The fields have `status`, `reason`, what is
+  wrong with each field of the resource, and `retry_after` in seconds.
+*/
+fn failure(r: http.Response, what: String) -> Error {
+  let said: Status = json.decode(r.body) ?? Status()
+  let s = said.kind == "Status" ? said : Status()
+  made(r.code, s, s.message ?: "{what}: the server answered {r.code}{shown(r.body)}", r.header_of("Retry-After") ?? "")
+}
+
+// The failure for the `Status` that a watch or a command gives, and its code.
+fn failure_in(text: String, what: String) -> Error {
+  let s: Status = json.decode(text) ?? Status()
+  made(s.code, s, s.message ?: what, "")
+}
+
+private type InEvent {
+  object: Status = Status()
+}
+
+// The failure for the line of a watch that says it's over.
+fn failure_in_event(line: String, what: String) -> Error {
+  let e: InEvent = json.decode(line) ?? InEvent()
+  made(e.object.code, e.object, e.object.message ?: what, "")
+}
+
+private fn made(code: Int, s: Status, message: String, wait: String) -> Error {
+  var fields = {"status": "{code}"}
+  if s.reason != "" {
+    fields["reason"] = s.reason
+  }
+  let details = s.details ?? Details()
+  for c in details.causes ?? [] {
+    if c.field != "" {
+      let before = fields[c.field] ?? ""
+      fields[c.field] = before == "" ? c.message : "{before}; {c.message}"
+    }
+  }
+  let seconds = wait.to_int() ?? details.retryAfterSeconds ?? 0
+  if seconds > 0 {
+    fields["retry_after"] = "{seconds}"
+  }
+
+  var e = by_code(code, message)
+  e.fields = fields
+  e
+}
+
+private fn by_code(code: Int, message: String) -> Error {
+  match code {
+    400, 422 -> Invalid(message)
+    401 -> Unauthorized(message)
+    403 -> Forbidden(message)
+    404 -> NotFound(message)
+    409 -> Conflict(message)
+    429 -> Unavailable(message)
+    _ -> code >= 500 ? Unavailable(message) : error(message)
+  }
+}
+
+// The start of an answer that isn't a `Status`: a proxy's page, for one.
+private fn shown(body: String) -> String {
+  let line = body.replace("\r", " ").replace("\n", " ").trim()
+  if line == "" {
+    return ""
+  }
+  let start = line.to_bytes().slice(0, line.len() < 200 ? line.len() : 200).to_string_lossy()
+  ": {start}"
+}

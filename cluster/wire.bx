@@ -1,0 +1,201 @@
+/*
+  cluster/wire.bx: requests over a connection that BinX's own client can't make: through
+  a proxy that a kubeconfig names, or to a server whose certificate has another name.
+
+  Everything else goes through `http`, which keeps its connections. These make one for
+  each request.
+*/
+
+import base64
+import http
+import net
+import time
+import tls
+import url
+
+// Sends a request that was put together with `http`.
+fn send(q: http.Pending, method: String, address: String, proxy: String, server_name: String) -> http.Response! {
+  let u = http.parse_url(address)
+  let link = dial(q, u, proxy, server_name)
+  let deadline = time.now_ms() + q.timeout_ms
+  let sent = link.link_write(head(q, method, u).to_bytes() + q.body, q.timeout_ms) catch _ {
+    false
+  }
+  if not sent {
+    link.link_close()
+    return Unavailable("{u.host}:{u.port} closed the connection without answering")
+  }
+  let answer = link.read_answer(method, deadline, q.max_bytes, q.target, q.timeout_ms) catch e {
+    link.link_close()
+    if e.message == "closed" {
+      return Unavailable("{u.host}:{u.port} closed the connection without answering")
+    }
+    return e
+  }
+  link.link_close()
+  answer.response()
+}
+
+// The first lines of a request.
+private fn head(q: http.Pending, method: String, u: http.Url) -> String {
+  var lines = ["{method} {u.target} HTTP/1.1", "Host: {u.host}:{u.port}", "Connection: close", "Content-Length: {q.body.len()}"]
+  for name in q.headers.keys() {
+    lines.push("{http.clean(name)}: {http.clean(q.headers[name] ?? "")}")
+  }
+  if q.body.len() > 0 {
+    lines.push("Content-Type: {q.body_type}")
+  }
+  lines.push("\r\n")
+  lines.join("\r\n")
+}
+
+// A connection to the server of an address, encrypted when it's https.
+fn dial(q: http.Pending, u: http.Url, proxy: String, server_name: String) -> http.Link! {
+  let deadline = time.now_ms() + q.connect_ms
+  let inside = q.security.public_only
+  if inside and proxy != "" {
+    return Forbidden("public_only can't check {u.host} behind a proxy, which looks the name up itself")
+  }
+  let tcp = if proxy != "" {
+    through(proxy, u.host, u.port, deadline)
+  } else if inside {
+    net.connect_public(u.host, u.port, q.connect_ms)
+  } else {
+    net.connect_within(u.host, u.port, q.connect_ms)
+  }
+  if not u.https {
+    return http.Link(tcp, none, "", 0)
+  }
+  let c = tls.upgrade_using(tcp, server_name ?: u.host, q.security, deadline) catch e {
+    return error("can't connect to {u.host}:{u.port}: {e.message}")
+  }
+  http.Link(none, c, "", 0)
+}
+
+// ================================================================ proxies
+
+// A connection that a proxy makes for us: http:// or socks5://, with a name and a
+// password when it wants them.
+private fn through(proxy: String, host: String, port: Int, deadline: Int) -> net.Conn! {
+  let cut = proxy.find("://") ?? 0
+  let scheme = proxy.slice(0, cut)
+  var place = proxy.slice(cut == 0 ? 0 : cut + 3, proxy.len())
+  place = place.ends_with("/") ? place.slice(0, place.len() - 1) : place
+  var user = ""
+  match place.find_last("@") {
+    some(at) -> {
+      user = place.slice(0, at)
+      place = place.slice(at + 1, place.len())
+    }
+    none -> {}
+  }
+
+  // The name and the password never show.
+  let known = scheme == "http" or scheme == "socks5" or scheme == "socks5h"
+  if not known {
+    return Invalid("a proxy is http:// or socks5://, and this one isn't: {scheme}://{place}")
+  }
+  let u = http.parse_url("http://{place}") catch _ {
+    return Invalid("the proxy's address isn't one: {scheme}://{place}")
+  }
+  let proxy_port = scheme == "http" or place.contains(":{u.port}") ? u.port : 1080
+  let tcp = net.connect_within(u.host, proxy_port, deadline - time.now_ms()) catch e {
+    return Unavailable("can't connect to the proxy {place}: {e.message}")
+  }
+  let done: ! = scheme == "http" ? tunnel(tcp, host, port, user, deadline) : socks(tcp, host, port, user, deadline)
+  done catch e {
+    tcp.close()
+    return Unavailable("the proxy {place}: {e.message}")
+  }
+  tcp
+}
+
+private fn tunnel(tcp: net.Conn, host: String, port: Int, user: String, deadline: Int) -> ! {
+  let place = "{host.contains(":") ? "[{host}]" : host}:{port}"
+  let who = user == "" ? "" : "Proxy-Authorization: Basic {base64.encode(url.decode(user).to_bytes())}\r\n"
+  let link = http.Link(tcp, none, "", 0)
+  link.link_write("CONNECT {place} HTTP/1.1\r\nHost: {place}\r\n{who}\r\n".to_bytes(), deadline - time.now_ms())
+  let answer = link.read_answer("CONNECT", deadline, 65_536, http.Memory, 0)
+  if answer.code != 200 {
+    return error("it refused, with HTTP {answer.code}")
+  }
+}
+
+// RFC 1928, and RFC 1929 for the name and the password.
+private fn socks(tcp: net.Conn, host: String, port: Int, user: String, deadline: Int) -> ! {
+  let parts = user.split(":")
+  let name = url.decode(parts[0]).to_bytes()
+  let password = url.decode(user.slice(parts[0].len() == user.len() ? user.len() : parts[0].len() + 1, user.len())).to_bytes()
+  if name.len() > 255 or password.len() > 255 or host.len() > 255 {
+    return error("a name is longer than SOCKS allows")
+  }
+  var talk = Talk(tcp, deadline, "".to_bytes())
+
+  // Which way to say who we are: 0 for none, 2 for a name and a password.
+  let way = user == "" ? 0 : 2
+  talk.say([5, 1, way])
+  let chosen = talk.hear(2)
+  if chosen.byte(0) != 5 or chosen.byte(1) != way {
+    return error(way == 0 ? "it wants a name and a password" : "it takes no name and password")
+  }
+  if way == 2 {
+    var hello: List[Byte] = [1, name.len()]
+    hello.append(name)
+    hello.push(password.len())
+    hello.append(password)
+    talk.say(hello)
+    let welcome = talk.hear(2)
+    if welcome.byte(1) != 0 {
+      return error("it refused the name and the password")
+    }
+  }
+
+  // Connect (1) to a name (3), which the proxy looks up.
+  var ask: List[Byte] = [5, 1, 0, 3, host.len()]
+  ask.append(host.to_bytes())
+  ask.push(port / 256)
+  ask.push(port % 256)
+  talk.say(ask)
+  let answer = talk.hear(4)
+  if answer.byte(1) != 0 {
+    return error("it can't reach the server (SOCKS answer {answer.byte(1)})")
+  }
+
+  // Its own address, which says nothing to us, is read to its end.
+  match answer.byte(3) {
+    1 -> {
+      let _ = talk.hear(6)
+    }
+    4 -> {
+      let _ = talk.hear(18)
+    }
+    _ -> {
+      let long = talk.hear(1)
+      let _ = talk.hear(long.byte(0) + 2)
+    }
+  }
+}
+
+private type Talk {
+  tcp: net.Conn
+  deadline: Int
+  waiting: Bytes
+
+  fn say(self, data: List[Byte]) -> ! {
+    let _ = self.tcp.write_bytes_within(data.to_bytes(), self.deadline - time.now_ms())
+  }
+
+  // Exactly so many bytes.
+  var fn hear(self, n: Int) -> Bytes! {
+    while self.waiting.len() < n {
+      let more = self.tcp.read_bytes_within(self.deadline - time.now_ms())
+      match more {
+        some(b) -> self.waiting = self.waiting + b
+        none -> return error("it closed the connection")
+      }
+    }
+    let out = self.waiting.slice(0, n)
+    self.waiting = self.waiting.slice(n, self.waiting.len())
+    out
+  }
+}

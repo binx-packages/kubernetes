@@ -1,0 +1,146 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import calls.api.{Api, Resource}
+import cluster.cluster.{Cluster}
+import resources.choices
+import resources.core_v1
+import resources.meta_v1
+import resources.scheduling_v1
+import time
+
+#[Resource(group: "batch", version: "v1", resource: "cronjobs", numbers: ["grpc.port", "httpGet.port", "tcpSocket.port"])]
+type CronJob {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: CronJobSpec = CronJobSpec()
+  status: CronJobStatus = CronJobStatus()
+}
+
+type CronJobSpec {
+  concurrencyPolicy: choices.ConcurrencyPolicy? = none
+  failedJobsHistoryLimit: Int? = none
+  jobTemplate: JobTemplateSpec = JobTemplateSpec()
+  schedule: String = ""
+  startingDeadlineSeconds: Int? = none
+  successfulJobsHistoryLimit: Int? = none
+  suspend: Bool? = none
+  timeZone: String? = none
+}
+
+type CronJobStatus {
+  active: List[core_v1.ObjectReference] = []
+  lastScheduleTime: time.Time? = none
+  lastSuccessfulTime: time.Time? = none
+}
+
+#[Resource(group: "batch", version: "v1", resource: "jobs", numbers: ["grpc.port", "httpGet.port", "tcpSocket.port"])]
+type Job {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: JobSpec = JobSpec()
+  status: JobStatus = JobStatus()
+}
+
+type JobCondition {
+  lastProbeTime: time.Time? = none
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  reason: String? = none
+  status: choices.ConditionStatus? = none
+  type: String? = none
+}
+
+type JobSchedulingConfiguration {
+  disruptionMode: scheduling_v1.WorkloadPodGroupDisruptionMode? = none
+  resourceClaims: List[scheduling_v1.WorkloadPodGroupResourceClaim] = []
+  schedulingConstraints: scheduling_v1.WorkloadPodGroupSchedulingConstraints? = none
+  schedulingPolicy: scheduling_v1.WorkloadPodGroupSchedulingPolicy? = none
+}
+
+type JobSpec {
+  activeDeadlineSeconds: Int? = none
+  backoffLimit: Int? = none
+  backoffLimitPerIndex: Int? = none
+  completionMode: choices.CompletionMode? = none
+  completions: Int? = none
+  managedBy: String? = none
+  manualSelector: Bool? = none
+  maxFailedIndexes: Int? = none
+  parallelism: Int? = none
+  podFailurePolicy: PodFailurePolicy? = none
+  podReplacementPolicy: choices.PodReplacement? = none
+  scheduling: JobSchedulingConfiguration? = none
+  selector: meta_v1.LabelSelector? = none
+  successPolicy: SuccessPolicy? = none
+  suspend: Bool? = none
+  template: core_v1.PodTemplateSpec = core_v1.PodTemplateSpec()
+  ttlSecondsAfterFinished: Int? = none
+}
+
+type JobStatus {
+  active: Int? = none
+  completedIndexes: String? = none
+  completionTime: time.Time? = none
+  conditions: List[JobCondition] = []
+  failed: Int? = none
+  failedIndexes: String? = none
+  ready: Int? = none
+  startTime: time.Time? = none
+  succeeded: Int? = none
+  terminating: Int? = none
+  uncountedTerminatedPods: UncountedTerminatedPods? = none
+}
+
+type JobTemplateSpec {
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  spec: JobSpec = JobSpec()
+}
+
+type PodFailurePolicy {
+  rules: List[PodFailurePolicyRule] = []
+}
+
+type PodFailurePolicyOnExitCodesRequirement {
+  containerName: String? = none
+  operator: choices.ExitCodeOperator? = none
+  values: List[Int] = []
+}
+
+type PodFailurePolicyOnPodConditionsPattern {
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type PodFailurePolicyRule {
+  action: choices.FailureAction? = none
+  name: String? = none
+  onExitCodes: PodFailurePolicyOnExitCodesRequirement? = none
+  onPodConditions: List[PodFailurePolicyOnPodConditionsPattern] = []
+}
+
+type SuccessPolicy {
+  rules: List[SuccessPolicyRule] = []
+}
+
+type SuccessPolicyRule {
+  succeededCount: Int? = none
+  succeededIndexes: String? = none
+}
+
+type UncountedTerminatedPods {
+  failed: List[String] = []
+  succeeded: List[String] = []
+}
+
+extend Cluster {
+  fn cron_jobs(self) -> Api[CronJob] {
+    CronJob.on(self)
+  }
+
+  fn jobs(self) -> Api[Job] {
+    Job.on(self)
+  }
+}

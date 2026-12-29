@@ -1,0 +1,39 @@
+/*
+  controllers/finalizers.bx: work that must be done before a resource may go.
+
+  A name in `metadata.finalizers` keeps a resource that was deleted, until who put it
+  there takes it away again.
+*/
+
+import calls.api.{Api}
+import controllers.controller.{Next}
+
+/*
+  For a controller whose resources have something outside of the cluster: a bucket, an
+  account. `work` gets a resource that is there to stay, with the name `finalizer` in
+  it. One that was deleted goes to `clean`, and may go when `clean` went well.
+
+    kubernetes.with_finalizer(cafes, cafe, "cafe.example.com/account", open, close)
+
+  `clean` may get the same one twice, so it must be right for one that's cleaned.
+*/
+fn with_finalizer[T](api: Api[T], item: T, finalizer: String, work: fn(T) -> Next!, clean: fn(T) -> !) -> Next! {
+  let of = api.form.meta
+  let meta = of(item)
+  let mine = meta.namespace == "" ? api : api.in_namespace(meta.namespace)
+  let there = meta.finalizers.contains(finalizer)
+  match meta.deletionTimestamp {
+    some(_) -> {
+      if there {
+        clean(item)
+
+        // Gone in the meantime is as good.
+        let _ = mine.remove_finalizer(item, finalizer) catch NotFound {
+          item
+        }
+      }
+      controller.Done
+    }
+    none -> work(there ? item : mine.add_finalizer(item, finalizer))
+  }
+}

@@ -1,0 +1,24 @@
+/*
+  calls/scaling.bx: how many copies of something there are: what the address `scale`
+  of deployments, stateful sets and custom resources gives.
+*/
+
+import resources.meta_v1.{ObjectMeta}
+
+type ScaleSpec {
+  replicas: Int = 0
+}
+
+type ScaleStatus {
+  replicas: Int = 0
+  // The pods that are counted: what `labels_matching` takes.
+  selector: String = ""
+}
+
+type Scale {
+  metadata: ObjectMeta = ObjectMeta()
+  // How many there should be.
+  spec: ScaleSpec = ScaleSpec()
+  // How many there are.
+  status: ScaleStatus = ScaleStatus()
+}

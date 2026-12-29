@@ -1,0 +1,141 @@
+import cluster.files
+import cluster.identity.{Credentials, Identity, Plugin}
+import fs
+import json
+import shared
+import time
+
+fn answer(status: String) -> String {
+  "\{\"kind\":\"ExecCredential\",\"status\":{status}\}"
+}
+
+fn with_plugin(run: fn(Plugin) -> String!) -> Identity {
+  Identity(plugin: Plugin("get-token"), run_plugin: run)
+}
+
+fn test_a_fixed_identity_is_used_as_it_is() -> ! {
+  let keeper = identity.keeper()
+  let who = Identity(token: "abc", cert: "c.pem", key: "k.pem")
+  assert_eq(keeper.credentials(who), Credentials("abc", "c.pem", "k.pem"))
+  assert(not who.renews())
+}
+
+fn test_a_token_file_is_read_again_when_the_token_was_refused() -> ! {
+  let path = "{fs.temp_dir()}/token"
+  fs.write(path, "first\n")
+  let keeper = identity.keeper()
+  let who = Identity(token_file: path)
+  assert_eq(keeper.credentials(who).token, "first")
+
+  // It's kept for a minute.
+  fs.write(path, "second")
+  assert_eq(keeper.credentials(who).token, "first")
+  keeper.forget()
+  assert_eq(keeper.credentials(who).token, "second")
+}
+
+fn test_a_token_file_that_cannot_be_used() -> ! {
+  let missing = identity.keeper().credentials(Identity(token_file: "{fs.temp_dir()}/nothing")) catch Unauthorized(e) {
+    Credentials(e.message)
+  }
+  assert(missing.token.starts_with("can't read the token: "))
+  let path = "{fs.temp_dir()}/empty"
+  fs.write(path, " \n")
+  let empty = identity.keeper().credentials(Identity(token_file: path)) catch Unauthorized(e) {
+    Credentials(e.message)
+  }
+  assert_eq(empty.token, "the token file {path} is empty")
+}
+
+fn test_a_program_gives_a_token_until_it_ends() -> ! {
+  let count = shared.number(0)
+  let who = with_plugin(fn(p: Plugin) -> String! {
+    assert_eq(p.command, "get-token")
+    let end = time.now().add_seconds(3_600).iso()
+    answer("\{\"token\":\"t{count.add(1)}\",\"expirationTimestamp\":\"{end}\"\}")
+  })
+  let keeper = identity.keeper()
+  assert_eq(keeper.credentials(who).token, "t1")
+  assert_eq(keeper.credentials(who).token, "t1")
+
+  // One that says nothing about its end is kept for an hour.
+  let forever = with_plugin(fn(_p: Plugin) => answer('{"token":"kept"}'))
+  assert_eq(identity.keeper().credentials(forever).token, "kept")
+}
+
+fn test_a_token_that_is_over_already_is_kept_for_a_second_only() -> ! {
+  let who = with_plugin(fn(_p: Plugin) => answer('{"token":"old","expirationTimestamp":"2020-01-01T00:00:00Z"}'))
+  let keeper = identity.keeper()
+  assert_eq(keeper.credentials(who).token, "old")
+  time.sleep(1_100)
+  assert_eq(keeper.kept.get("now"), none)
+}
+
+fn test_a_program_gives_a_certificate() -> ! {
+  let who = with_plugin(fn(_p: Plugin) => answer('{"clientCertificateData":"CERT","clientKeyData":"KEY"}'))
+  let c = identity.keeper().credentials(who)
+  assert_eq(fs.read(c.cert), "CERT")
+  assert_eq(fs.read(c.key), "KEY")
+  assert_eq(fs.info(c.key)?.permissions(), "600")
+}
+
+fn why(who: Identity) -> String {
+  let got: Credentials! = identity.keeper().credentials(who)
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn test_answers_of_a_program_that_are_no_use() {
+  assert_eq(why(with_plugin(fn(_p: Plugin) => "secret-token-text")), "get-token didn't answer with an ExecCredential")
+  assert_eq(why(with_plugin(fn(_p: Plugin) => "\{\}")), "get-token answered without a token or a certificate")
+  assert_eq(why(with_plugin(fn(_p: Plugin) => answer('{"clientCertificateData":"CERT"}'))), "get-token answered with a certificate or a key, and not both")
+  let broken = Identity(plugin: Plugin("get-token", hint: "Install it with: brew install get-token"), run_plugin: fn(_p: Plugin) -> String! {
+    NotFound("no such program")
+  })
+  assert_eq(why(broken), "get-token gave no credentials: no such program\nInstall it with: brew install get-token")
+}
+
+fn test_a_program_is_not_run_unless_it_is_allowed() -> ! {
+  let who = Identity(plugin: Plugin("rm"))
+  let refused = identity.keeper().credentials(who) catch Forbidden(e) {
+    Credentials(e.message)
+  }
+  assert(refused.token.contains("wants to run the program rm"))
+}
+
+fn ask(keeper: identity.Keeper, who: Identity, all: Channel[String]) {
+  let c: Credentials = keeper.credentials(who) ?? Credentials("failed")
+  all.send(c.token)
+}
+
+fn test_one_process_asks_and_the_others_wait() -> ! {
+  let count = shared.number(0)
+  let keeper = identity.keeper()
+  let who = with_plugin(fn(_p: Plugin) -> String! {
+    time.sleep(50)
+    answer("\{\"token\":\"t{count.add(1)}\"\}")
+  })
+  let all: Channel[String] = channel()
+  for _ in 0..8 {
+    spawn ask(keeper, who, all)
+  }
+  for _ in 0..8 {
+    assert_eq(all.receive(), "t1")
+  }
+}
+
+fn test_secrets_do_not_show() {
+  let who = Identity(token: "s3cret", user: "ada", password: "hunter2")
+  assert(not json.encode(Credentials("s3cret")).contains("s3cret"))
+  assert_eq(who.user, "ada")
+}
+
+fn test_a_secret_file_is_made_once() -> ! {
+  let path = files.secret_file("one text")
+  let changed = fs.info(path)?.changed
+  assert_eq(files.secret_file("one text"), path)
+  assert(fs.info(path)?.changed == changed)
+  assert(files.secret_file("another") != path)
+}

@@ -1,0 +1,357 @@
+/*
+  controllers/controller.bx: a program that makes a cluster as it should be.
+
+  It keeps a copy of the resources in memory. Whenever one changes, or something that
+  it owns does, your function gets it as it is now, and does what is missing. It isn't
+  told what happened: it looks at how things are, so nothing is lost when the program
+  or the cluster was away for a while.
+*/
+
+import calls.api.{Api}
+import calls.kind.{Kind}
+import controllers.queue.{Counts, Line, Queue}
+import process
+import resources.meta_v1.{ObjectMeta}
+import shared
+import time
+import watching.stream
+import watching.store.{Keeping, News, Store, key_of}
+
+// ================================================================ what your function answers
+
+enum Next {
+  // All is as it should be, until something changes.
+  Done
+  // Look at it once more after so many milliseconds, also when nothing changes.
+  Again(ms: Int)
+}
+
+// How a controller works. Everything has a default.
+type Settings {
+  // How many resources are looked at at once: never the same one twice.
+  workers: Int = 2
+  // How long your function may take for one of them.
+  timeout_ms: Int = 300_000
+  // After a failure it's tried again: after this long, then twice as long each time.
+  first_pause_ms: Int = 100
+  longest_pause_ms: Int = 300_000
+  // Looks at all of them this often, also when nothing changes. 0: never.
+  again_every_ms: Int = 0
+  // How long the first lists may take.
+  start_ms: Int = 60_000
+}
+
+// ================================================================ a controller
+
+type Controller[T] {
+  private api: Api[T]
+  private work: fn(T) -> Next!
+  private settings: Settings = Settings()
+  private gone: (fn(String) -> !)? = none
+  private wanted: (fn(T?, T) -> Bool)? = none
+  private trouble: (fn(String, Error))? = none
+  // Each starts to watch something else, and gives how to stop it.
+  private others: List[fn(Queue, Int, fn(Error)) -> (fn())!] = []
+
+  // The same controller, with other settings.
+  fn with(self, settings: Settings) -> Controller[T] {
+    if settings.workers < 1 {
+      panic("kubernetes: a controller needs a worker at least")
+    }
+    var c = self
+    c.settings = settings
+    c
+  }
+
+  // Also looks at a resource when something it owns changes: its deployment, its pods.
+  fn owns[S](self, api: Api[S]) -> Controller[T] {
+    let kind = self.api.target.kind
+    self.watches(api, fn(item: S) -> List[String] {
+      let of = api.form.meta
+      owners(of(item), kind)
+    })
+  }
+
+  // Also looks at the resources that `keys` names ("montreal/web") when one of these
+  // changes.
+  fn watches[S](self, api: Api[S], keys: fn(S) -> List[String]) -> Controller[T] {
+    var c = self
+    c.others.push(fn(q: Queue, start_ms: Int, on_trouble: fn(Error)) -> (fn())! {
+      let tell = fn(news: News[S]) {
+        // Both its old owner and its new one, when that is what changed.
+        match news {
+          Added(item) -> add_all(q, keys(item))
+          Updated(before, item) -> {
+            add_all(q, keys(before))
+            add_all(q, keys(item))
+          }
+          Removed(item) -> add_all(q, keys(item))
+        }
+      }
+      let store = api.store_with(Keeping(on_news: tell, on_trouble: on_trouble, start_ms: start_ms))
+      let stop = fn() {
+        store.stop()
+      }
+      stop
+    })
+    c
+  }
+
+  // Only the changes that `wanted` says yes to. It gets how the resource was, or none
+  // for a new one, and how it is.
+  fn only_when(self, wanted: fn(T?, T) -> Bool) -> Controller[T] {
+    var c = self
+    c.wanted = wanted
+    c
+  }
+
+  // Not when only the status changed, or a label: what your function itself writes
+  // there doesn't wake it.
+  fn only_when_wanted_state_changes(self) -> Controller[T] {
+    let of = self.api.form.meta
+    self.only_when(fn(before: T?, now: T) -> Bool {
+      match before {
+        some(old) -> (of(old).generation ?? -1) != (of(now).generation ?? -2)
+        none -> true
+      }
+    })
+  }
+
+  // Called with "namespace/name" when one is gone. The program may have been away
+  // when it went: for work that must be done, use a finalizer.
+  fn on_gone(self, gone: fn(String) -> !) -> Controller[T] {
+    var c = self
+    c.gone = gone
+    c
+  }
+
+  // Hears what went wrong: with "namespace/name", or "" when it's the cluster that
+  // can't be reached. It's tried again by itself.
+  fn on_trouble(self, trouble: fn(String, Error)) -> Controller[T] {
+    var c = self
+    c.trouble = trouble
+    c
+  }
+
+  // ---------------------------------------------------------------- running
+
+  // Works until the process is stopped. Fails when the first lists can't be had.
+  fn run(self) -> ! {
+    let running = self.start()
+    for w in running.workers {
+      let _ = w.wait()
+    }
+    running.stop()
+  }
+
+  // Starts it, once the copy in memory is there. It ends with `stop`, or with the
+  // process that started it.
+  fn start(self) -> Running[T]! {
+    let s = self.settings
+    let q = queue.start(Line(s.first_pause_ms, s.longest_pause_ms))
+    let of = self.api.form.meta
+    let wanted = self.wanted
+    let tell = fn(news: News[T]) {
+      match news {
+        Added(item) -> if is_wanted(wanted, none, item) {
+          q.add(key_of(of(item)))
+        }
+        Updated(before, item) -> if is_wanted(wanted, before, item) {
+          q.add(key_of(of(item)))
+        }
+        Removed(item) -> q.add(key_of(of(item)))
+      }
+    }
+    let trouble = self.trouble
+    let on_trouble = fn(e: Error) {
+      say(trouble, "", e)
+    }
+
+    // What it looks at first: a worker finds everything there.
+    let store = self.api.store_with(Keeping(on_news: tell, on_trouble: on_trouble, start_ms: s.start_ms)) catch e {
+      q.mail.send(queue.Over)
+      return e
+    }
+    var stops: List[fn()] = []
+    for other in self.others {
+      let stop = other(q, s.start_ms, on_trouble) catch e {
+        store.stop()
+        for one in stops {
+          one()
+        }
+        q.mail.send(queue.Over)
+        return e
+      }
+      stops.push(stop)
+    }
+
+    var workers: List[Process] = []
+    for _ in 0..s.workers {
+      workers.push(spawn worker(self, store, q))
+    }
+    let clock = spawn all_again(store, q, s.again_every_ms)
+    let guard = shared.number(0)
+    let r = Running(store, q, workers, clock, stops, guard)
+    spawn stop_with(process.current(), r)
+    r
+  }
+
+  // ---------------------------------------------------------------- one resource
+
+  // Your function runs in a process of its own: one that panics, or takes too long,
+  // is a failure like another.
+  fn look(self, store: Store[T], key: String) -> Next! {
+    let answer: Channel[Next!] = channel(1)
+    let p = spawn one(self, store.get_key(key), key, answer)
+    let guard = spawn stream.ends_with(process.current(), p)
+    let ending = spawn end_channel(p, answer)
+    let said = answer.receive_within(self.settings.timeout_ms)
+    guard.stop()
+    match said {
+      Message(next) -> next
+      TimedOut -> {
+        ending.stop()
+        p.stop()
+        Unavailable("it took longer than {self.settings.timeout_ms} ms")
+      }
+      Closed -> Failed("the function for {key} panicked")
+    }
+  }
+}
+
+private fn one[T](c: Controller[T], item: T?, key: String, answer: Channel[Next!]) {
+  let work = c.work
+  let got: Next! = match item {
+    some(v) -> work(v)
+    none -> cleaned(c.gone, key)
+  }
+  answer.send(got)
+}
+
+private fn cleaned(gone: (fn(String) -> !)?, key: String) -> Next! {
+  match gone {
+    some(f) -> f(key)
+    none -> {}
+  }
+  Done
+}
+
+private fn end_channel(p: Process, answer: Channel[Next!]) {
+  let _ = p.wait()
+  answer.close()
+}
+
+private fn worker[T](c: Controller[T], store: Store[T], q: Queue) {
+  let mine: Channel[String] = channel(1)
+  while true {
+    let key = q.next(mine)
+    let next: Next! = c.look(store, key)
+    match next {
+      ok(Done) -> q.went(key, -1)
+      ok(Again(ms)) -> q.went(key, ms)
+      err(e) -> {
+        say(c.trouble, key, e)
+        q.lost(key)
+      }
+    }
+  }
+}
+
+private fn is_wanted[T](wanted: (fn(T?, T) -> Bool)?, before: T?, now: T) -> Bool {
+  match wanted {
+    some(f) -> f(before, now)
+    none -> true
+  }
+}
+
+private fn say(trouble: (fn(String, Error))?, key: String, e: Error) {
+  match trouble {
+    some(f) -> f(key, e)
+    none -> {}
+  }
+}
+
+private fn add_all(q: Queue, keys: List[String]) {
+  for key in keys {
+    q.add(key)
+  }
+}
+
+// The keys of the owners of this kind that control it.
+private fn owners(meta: ObjectMeta, kind: Kind) -> List[String] {
+  var out: List[String] = []
+  for o in meta.ownerReferences {
+    let group = o.apiVersion.contains("/") ? o.apiVersion.split("/")[0] : ""
+    if (o.controller ?? false) and o.kind == kind.kind and group == kind.group {
+      out.push(kind.namespaced ? "{meta.namespace}/{o.name}" : o.name)
+    }
+  }
+  out
+}
+
+private fn all_again[T](store: Store[T], q: Queue, every_ms: Int) {
+  while every_ms > 0 {
+    time.sleep(every_ms)
+    add_all(q, store.keys())
+  }
+}
+
+// ================================================================ while it works
+
+type Running[T] {
+  // The copy in memory.
+  store: Store[T]
+  private queue: Queue
+  workers: List[Process]
+  private clock: Process
+  private stops: List[fn()]
+  private over: shared.Number
+
+  // How much was done, and how much waits.
+  fn counts(self) -> Counts {
+    self.over.get() == 1 ? Counts() : self.queue.counts()
+  }
+
+  // Looks at one now: "montreal/web".
+  fn look_at(self, key: String) {
+    self.queue.add(key)
+  }
+
+  // Whether it has worked with what the cluster said in the last `ms`: for the answer
+  // to Kubernetes' own question, `livenessProbe`.
+  fn is_alive(self, ms: Int) -> Bool {
+    self.store.age_ms() <= ms
+  }
+
+  fn stop(self) {
+    if not self.over.swap(0, 1) {
+      return
+    }
+    for stop in self.stops {
+      stop()
+    }
+    self.store.stop()
+    self.clock.stop()
+    for w in self.workers {
+      w.stop()
+    }
+    self.queue.mail.send(queue.Over)
+  }
+}
+
+private fn stop_with[T](owner: Process, r: Running[T]) {
+  let _ = owner.wait()
+  r.stop()
+}
+
+// ================================================================ making one
+
+/*
+  A controller for the resources of `api`. `work` gets one as it is now, and does what
+  is missing. It can get the same one several times, also when nothing changed.
+
+    kubernetes.controller(cluster.deployments().everywhere(), look).run()
+*/
+fn controller[T](api: Api[T], work: fn(T) -> Next!) -> Controller[T] {
+  Controller(api, work)
+}

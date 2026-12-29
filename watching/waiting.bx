@@ -1,0 +1,130 @@
+/*
+  watching/waiting.bx: waiting until a resource is as wanted, and the usual wishes.
+*/
+
+import calls.form.{Form}
+import calls.target.{Target}
+import process
+import resources.apps_v1.{DaemonSet, Deployment, StatefulSet}
+import resources.batch_v1.{Job}
+import resources.core_v1.{Pod}
+import watching.stream.{Change, Watching}
+
+private type Answer[T] {
+  value: T?
+  error: Error? = none
+}
+
+/*
+  Waits at most `ms` until `wanted` says yes, and gives the resource as it is then.
+  `wanted` gets `none` while there's no such resource.
+
+  A cluster that can't be reached is waited for too; one that refuses isn't.
+*/
+fn until[T](target: Target, shape: Form[T], name: String, ms: Int, wanted: fn(T?) -> Bool) -> T?! {
+  let _ = target.one(name, "")
+  var only = target
+  let mine = "metadata.name={name}"
+  only.fields = target.fields == "" ? mine : "{target.fields},{mine}"
+
+  let found: Channel[Answer[T]] = channel(1)
+  let watcher = spawn look(only, shape, wanted, found)
+  let guard = spawn stream.ends_with(process.current(), watcher)
+  let got = found.receive_within(ms)
+  guard.stop()
+  watcher.stop()
+  match got {
+    Message(a) -> {
+      match a.error {
+        some(e) -> return e
+        none -> {}
+      }
+      a.value
+    }
+    _ -> Unavailable("{target.kind.kind} {name} isn't as wanted after {ms} ms")
+  }
+}
+
+private fn look[T](target: Target, shape: Form[T], wanted: fn(T?) -> Bool, found: Channel[Answer[T]]) {
+  let how = Watching(first_pause_ms: 200, longest_pause_ms: 5_000)
+  let _ = stream.follow(target, shape, how, fn(change: Change[T]) -> ! {
+    let now: T? = match change {
+      Everything(items) -> items.first()
+      Applied(item) -> item
+      Deleted(_) -> none
+      Trouble(e) -> {
+        let refused = match e.kind {
+          Unauthorized, Forbidden, Invalid -> true
+          _ -> false
+        }
+        if refused {
+          found.send(Answer(none, e))
+          return e
+        }
+        return
+      }
+    }
+    if wanted(now) {
+      found.send(Answer(now))
+      return error("done")
+    }
+  })
+}
+
+// ================================================================ the usual wishes
+
+private fn is_true[T](list: List[T], type_: String, name: fn(T) -> String, yes: fn(T) -> Bool) -> Bool {
+  for one in list {
+    if name(one) == type_ {
+      return yes(one)
+    }
+  }
+  false
+}
+
+// The pod runs, and its containers say that they're ready.
+fn pod_is_ready(p: Pod) -> Bool {
+  is_true(p.status.conditions, "Ready", fn(c) => c.type, fn(c) => (c.status ?? "Unknown") == "True")
+}
+
+// The pod has started, ready or not.
+fn pod_is_running(p: Pod) -> Bool {
+  (p.status.phase ?? "Unknown") == "Running"
+}
+
+// The pod has ended, well or not.
+fn pod_is_done(p: Pod) -> Bool {
+  let phase = p.status.phase ?? "Unknown"
+  phase == "Succeeded" or phase == "Failed"
+}
+
+// Every replica is new, and available.
+fn deployment_is_ready(d: Deployment) -> Bool {
+  let wanted = d.spec.replicas ?? 1
+  let s = d.status
+  is_seen(d.metadata.generation, s.observedGeneration) and (s.updatedReplicas ?? 0) == wanted and (s.replicas ?? 0) == wanted and (s.availableReplicas ?? 0) == wanted
+}
+
+fn stateful_set_is_ready(d: StatefulSet) -> Bool {
+  let wanted = d.spec.replicas ?? 1
+  let s = d.status
+  is_seen(d.metadata.generation, s.observedGeneration) and (s.updatedReplicas ?? 0) == wanted and (s.readyReplicas ?? 0) == wanted
+}
+
+fn daemon_set_is_ready(d: DaemonSet) -> Bool {
+  let wanted = d.status.desiredNumberScheduled
+  is_seen(d.metadata.generation, d.status.observedGeneration) and (d.status.updatedNumberScheduled ?? 0) == wanted and (d.status.numberAvailable ?? 0) == wanted
+}
+
+// The cluster has looked at the last change: before that, the numbers are old.
+private fn is_seen(generation: Int?, observed: Int?) -> Bool {
+  (observed ?? 0) >= (generation ?? 0)
+}
+
+fn job_is_complete(j: Job) -> Bool {
+  is_true(j.status.conditions, "Complete", fn(c) => c.type ?? "", fn(c) => (c.status ?? "Unknown") == "True")
+}
+
+fn job_has_failed(j: Job) -> Bool {
+  is_true(j.status.conditions, "Failed", fn(c) => c.type ?? "", fn(c) => (c.status ?? "Unknown") == "True")
+}

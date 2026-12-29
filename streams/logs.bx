@@ -1,0 +1,103 @@
+/*
+  streams/logs.bx: what the containers of a pod write.
+*/
+
+import calls.target.{Target}
+import cluster.cluster.{Ask}
+
+// Which lines. Everything has a default.
+type Logs {
+  // Needed when the pod has several containers.
+  container: String = ""
+  // The container before this one, which crashed.
+  previous: Bool = false
+  // Only the last lines, or those of the last seconds, or since a moment ("2026-12-17T09:00:00Z").
+  tail: Int? = none
+  since_seconds: Int? = none
+  since: String = ""
+  // Each line with its moment in front.
+  timestamps: Bool = false
+  // At most so many bytes.
+  most_bytes: Int? = none
+  // For `follow_logs`: how long the container may write nothing (4 hours).
+  quiet_ms: Int = 14_400_000
+  // For `follow_logs`: the longest line. A longer one comes in parts.
+  longest_line: Int = 1_048_576
+}
+
+private fn query(o: Logs) -> Map[String, String] {
+  var q: Map[String, String] = {}
+  if o.container != "" {
+    q["container"] = o.container
+  }
+  if o.previous {
+    q["previous"] = "true"
+  }
+  match o.tail {
+    some(n) -> q["tailLines"] = "{n}"
+    none -> {}
+  }
+  match o.since_seconds {
+    some(n) -> q["sinceSeconds"] = "{n}"
+    none -> {}
+  }
+  if o.since != "" {
+    q["sinceTime"] = o.since
+  }
+  if o.timestamps {
+    q["timestamps"] = "true"
+  }
+  match o.most_bytes {
+    some(n) -> q["limitBytes"] = "{n}"
+    none -> {}
+  }
+  q
+}
+
+private fn asked(target: Target, name: String, o: Logs) -> Ask! {
+  var pod = target
+  pod.part = "log"
+  Ask(path: pod.one(name, ""), query: query(o), accept: "*/*", what: pod.what("get", name))
+}
+
+// Everything that's there now, as one text.
+fn read(target: Target, name: String, o: Logs) -> String! {
+  let ask = asked(target, name, o)
+  target.cluster.ask(ask).body.to_bytes().to_string_lossy()
+}
+
+// Gives each line as it's written, until the container ends or `give` fails.
+fn follow(target: Target, name: String, o: Logs, give: fn(String) -> !) -> ! {
+  var ask = asked(target, name, o)
+  ask.query["follow"] = "true"
+  ask.quiet_ms = o.quiet_ms
+
+  // The start of a line whose end hasn't come waits here.
+  let kept: Channel[Bytes] = channel(1)
+  kept.send("".to_bytes())
+  ask.give = fn(piece: Bytes) -> ! {
+    let before = kept.receive() ?? "".to_bytes()
+    kept.send(lines(before + piece, o.longest_line, give))
+  }
+  let _ = target.cluster.ask(ask)
+  let last = kept.receive() ?? "".to_bytes()
+  if last.len() > 0 {
+    give(last.to_string_lossy())
+  }
+}
+
+// Gives the whole lines of `data`, and gives back what is after them.
+private fn lines(data: Bytes, longest: Int, give: fn(String) -> !) -> Bytes! {
+  let line_end = "\n".to_bytes()
+  var from = 0
+  while true {
+    let end = data.find(line_end, from) ?? -1
+    if end < 0 and data.len() - from <= longest {
+      return data.slice(from, data.len())
+    }
+    let whole = end >= 0 and end - from <= longest
+    let to = whole ? end : from + longest
+    give(data.slice(from, to).to_string_lossy())
+    from = whole ? to + 1 : to
+  }
+}

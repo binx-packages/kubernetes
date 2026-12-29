@@ -1,0 +1,114 @@
+import calls.kind.{Kind}
+import json
+import jsonvalue
+import resources.core_v1.{Pod}
+import resources.networking_v1.{NetworkPolicy}
+import texts.mend
+import texts.tidy
+
+fn kind() -> Kind {
+  Kind(kind: "Pod", resource: "pods", numbers: ["httpGet.port", "grpc.port"], precise: ["spec.renewTime"])
+}
+
+fn pod(text: String) -> Pod! {
+  mend.read(text, kind(), fn(t: String) -> Pod! { json.decode(t) })
+}
+
+fn why(text: String) -> String {
+  match pod(text) {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+// ================================================================ reading
+
+fn test_null_is_left_out() -> ! {
+  let p = pod('{"metadata":{"name":"web","labels":null,"creationTimestamp":null},"spec":{"containers":null},"status":null}')
+  assert_eq(p.metadata.name, "web")
+  assert_eq(p.metadata.labels, {})
+  assert_eq(p.spec.containers.len(), 0)
+
+  // First, last, alone, and beside others.
+  assert_eq(mend.no_nulls('{"a":null}'), "\{\}")
+  assert_eq(mend.no_nulls('{"a":null,"b":1}'), '{"b":1}')
+  assert_eq(mend.no_nulls('{"b":1,"a":null}'), '{"b":1}')
+  assert_eq(mend.no_nulls('{"b":1,"a":null,"c":2,"d":null}'), '{"b":1,"c":2}')
+}
+
+fn test_a_text_that_only_looks_like_null_stays() -> ! {
+  let p = pod('{"metadata":{"name":"web","annotations":{"note":"say \\\\\\":null, \\"x\\":null"}}}')
+  assert_eq(p.metadata.annotations["note"], 'say \\":null, "x":null')
+}
+
+fn test_a_port_may_be_a_number_or_a_name() -> ! {
+  let p = pod('{"spec":{"containers":[
+    {"name":"a","livenessProbe":{"httpGet":{"port":8080}},"ports":[{"containerPort":80}]},
+    {"name":"b","livenessProbe":{"httpGet":{"port":"http"}},"readinessProbe":{"grpc":{"port": 9000 }}}]}}')
+  let a = p.spec.containers[0].livenessProbe
+  let b = p.spec.containers[1]
+  assert_eq(json.encode(a).contains('"port":"8080"'), true)
+  assert_eq(json.encode(b.livenessProbe).contains('"port":"http"'), true)
+  assert_eq(json.encode(b.readinessProbe).contains('"port":"9000"'), true)
+  assert_eq(p.spec.containers[0].ports[0].containerPort, 80)
+}
+
+fn test_a_choice_of_a_newer_kubernetes_is_left_out() -> ! {
+  let p = pod('{"metadata":{"name":"web","labels":null,"creationTimestamp":"yesterday"},"spec":{"restartPolicy":"Sometimes","containers":[
+    {"name":"a","imagePullPolicy":"Never","livenessProbe":{"httpGet":{"port":81}}},{"name":"b","imagePullPolicy":"Lately"}]},"status":{"phase":"Hiding"}}')
+  assert_eq(p.metadata.name, "web")
+  assert_eq(p.metadata.creationTimestamp, none)
+  assert_eq(p.spec.containers.len(), 2)
+  assert_eq((p.spec.containers[0].imagePullPolicy ?? "Always").text(), "Never")
+  assert_eq(json.encode(p.spec.containers[1].imagePullPolicy), "null")
+  assert_eq(json.encode(p.status.phase), "null")
+}
+
+fn test_a_choice_inside_of_a_list_is_left_out_too() -> ! {
+  let kind = Kind("networking.k8s.io", "v1", "NetworkPolicy", "networkpolicies")
+  let got: NetworkPolicy = mend.read('{"spec":{"policyTypes":["Ingress","Sideways"]}}', kind, fn(t: String) -> NetworkPolicy! { json.decode(t) })
+  assert_eq(got.spec.policyTypes.len(), 1)
+}
+
+fn test_an_answer_that_is_not_the_kind() {
+  assert(why("<html>").starts_with("the server's answer isn't JSON: "))
+  assert(why('{"metadata":[]}').starts_with("the server's answer isn't a Pod: "))
+}
+
+fn test_a_path_that_leads_nowhere_changes_nothing() -> ! {
+  let tree = jsonvalue.parse('{"a":[1,2],"b":"c"}')
+  for path in ["x", "x.y", "a.7", "a.z", "b.c", "a.0.q"] {
+    assert_eq(mend.without(tree, path.split("."), 0).encode(), tree.encode())
+  }
+  assert_eq(mend.without(tree, ["a", "0"], 0).encode(), '{"a":[2],"b":"c"}')
+}
+
+// ================================================================ writing
+
+fn test_what_says_nothing_is_left_out() {
+  let text = '{"metadata":{"name":"web","namespace":"","labels":{},"finalizers":[]},"spec":{"a":null,"list":[],"emptyDir":{"medium":null},"text":"","many":[{"x":null},{}],"on":true,"n":-1.5},"status":{"phase":null,"conditions":[]}}'
+  assert_eq(tidy.manifest(text, kind()), '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web"},"spec":{"emptyDir":{},"text":"","many":[{},{}],"on":true,"n":-1.5}}')
+  assert_eq(tidy.manifest("\{\}", kind()), '{"apiVersion":"v1","kind":"Pod"}')
+  assert_eq(tidy.tidy('{"status":{}}', kind()), "\{\}")
+  assert_eq(tidy.tidy('{"status":{"phase":"Running"}}', kind()), '{"status":{"phase":"Running"}}')
+  assert_eq(tidy.without_nothing("[]"), "[]")
+  assert_eq(tidy.without_nothing("null"), "null")
+}
+
+fn test_a_number_in_a_text_goes_as_a_number_where_it_may() {
+  let text = '{"httpGet":{"port":"8080","path":"80"},"grpc":{"port":"http"},"tcp":{"port":""},"other":{"httpGet":{"port":"99999999999"}}}'
+  assert_eq(tidy.tidy(text, kind()), '{"httpGet":{"port":8080,"path":"80"},"grpc":{"port":"http"},"tcp":{"port":""},"other":{"httpGet":{"port":"99999999999"}}}')
+}
+
+fn test_texts_with_quotes_and_brackets_stay_whole() {
+  let text = '{"a":"say \\"}],{\\\\","b":["x,y","z"]}'
+  assert_eq(tidy.without_nothing(text), text)
+}
+
+fn test_moments_with_six_decimals() {
+  let one = fn(moment: String) => tidy.tidy("\{\"spec\":\{\"renewTime\":\"{moment}\"\}\}", kind()).split("\"")[5]
+  assert_eq(one("2026-12-17T01:02:03Z"), "2026-12-17T01:02:03.000000Z")
+  assert_eq(one("2026-12-17T01:02:03.0005Z"), "2026-12-17T01:02:03.000500Z")
+  assert_eq(one("2026-12-17T01:02:03.123456789Z"), "2026-12-17T01:02:03.123456Z")
+  assert_eq(one("2026-12-17T01:02:03-05:00"), "2026-12-17T01:02:03.000000-05:00")
+}

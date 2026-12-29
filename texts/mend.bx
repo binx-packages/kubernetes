@@ -1,0 +1,218 @@
+/*
+  texts/mend.bx: the server's JSON, as BinX's own reader takes it.
+
+  `json.decode` fills a type in one go, and is quick. Three things that Kubernetes
+  writes don't fit it:
+
+    - `null` for a list or a text that is empty: those members are left out;
+    - a field that holds a number or a text (a port is 8080 or "http"): in the types of
+      this package it's a text, so its numbers get quotes;
+    - a value that a newer Kubernetes added to a list of choices.
+
+  `quick` does the first two by looking for them in the text, without reading it, and
+  is right for what a server writes. When the result doesn't fit, `careful` reads the
+  text into a tree, and does all three.
+*/
+
+import calls.kind.{Kind}
+import jsonvalue
+
+let QUOTE = 34
+let BACKSLASH = 92
+let COMMA = 44
+
+// ================================================================ reading
+
+// Reads what a server wrote with `decode`. `what` names it in a failure.
+fn read[T](text: String, kind: Kind, decode: fn(String) -> T!) -> T! {
+  decode(quick(text, kind)) catch _ {
+    careful(text, kind, decode)
+  }
+}
+
+private fn careful[T](text: String, kind: Kind, decode: fn(String) -> T!) -> T! {
+  let tree = jsonvalue.parse(text) catch e {
+    return Invalid("the server's answer isn't JSON: {e.message}")
+  }
+  let tidy = without_nulls(tree, "", kind)
+  match decode(tidy.encode()) {
+    ok(v) -> v
+    err(e) -> {
+      // A choice that this version doesn't know is left out, as a field it doesn't
+      // know is. What is wrong otherwise stays wrong.
+      var known = tidy
+      for path in e.fields.keys() {
+        let why = e.fields[path] ?? ""
+        if why.starts_with("must be one of") or why == "must be a date" {
+          known = without(known, path.split("."), 0)
+        }
+      }
+      decode(known.encode()) catch why {
+        return Invalid("the server's answer isn't a {kind.kind}: {why.message}")
+      }
+    }
+  }
+}
+
+// ================================================================ the quick way
+
+private fn quick(text: String, kind: Kind) -> String {
+  var out = no_nulls(text)
+  var done: List[String] = []
+  for place in kind.numbers {
+    let name = place.slice((place.find(".") ?? -1) + 1, place.len())
+    if not done.contains(name) {
+      done.push(name)
+      out = quoted_numbers(out, name)
+    }
+  }
+  out
+}
+
+// The text without its members that are null.
+private fn no_nulls(text: String) -> String {
+  let what = "\":null"
+  var at = text.find(what) ?? -1
+  if at < 0 {
+    return text
+  }
+  var parts: List[String] = []
+  var from = 0
+  while at >= 0 {
+    let end = at + what.len()
+    let start = key_start(text, at)
+    let next = end < text.len() ? text.byte(end) : 0
+    if start >= from and (next == COMMA or next == 125) {
+      var piece = text.slice(from, start)
+      if next == COMMA {
+        from = end + 1
+      } else {
+        // The last member: the comma before it goes too.
+        from = end
+        if piece == "" and parts.len() > 0 {
+          piece = parts.pop() ?? ""
+        }
+        if piece.ends_with(",") {
+          piece = piece.slice(0, piece.len() - 1)
+        }
+      }
+      if piece != "" {
+        parts.push(piece)
+      }
+    }
+    at = text.find(what, end) ?? -1
+  }
+  parts.push(text.slice(from, text.len()))
+  parts.join("")
+}
+
+// Where the name that ends at the quote `end` starts, with its quote; -1 when the
+// quote isn't the end of a name.
+private fn key_start(text: String, end: Int) -> Int {
+  if escaped(text, end) {
+    return -1
+  }
+  var i = end - 1
+  while i >= 0 {
+    if text.byte(i) == QUOTE and not escaped(text, i) {
+      return i
+    }
+    i -= 1
+  }
+  -1
+}
+
+// Whether the quote at `at` is a character of a text: an odd number of \ before it.
+private fn escaped(text: String, at: Int) -> Bool {
+  var n = 0
+  while at - n > 0 and text.byte(at - n - 1) == BACKSLASH {
+    n += 1
+  }
+  n % 2 == 1
+}
+
+// The text with quotes around the numbers of the members called `name`.
+private fn quoted_numbers(text: String, name: String) -> String {
+  let what = "\"{name}\":"
+  var parts: List[String] = []
+  var from = 0
+  var at = text.find(what) ?? -1
+  while at >= 0 {
+    let start = at + what.len()
+    let end = number_end(text, start)
+    if end > start {
+      parts.push(text.slice(from, start))
+      parts.push(text.slice(start, end))
+      from = end
+    }
+    at = text.find(what, end) ?? -1
+  }
+  if parts.len() == 0 {
+    return text
+  }
+  parts.push(text.slice(from, text.len()))
+  parts.join("\"")
+}
+
+private fn number_end(text: String, start: Int) -> Int {
+  var i = start
+  while i < text.len() and (text.byte(i) >= 48 and text.byte(i) <= 57 or text.byte(i) == 45) {
+    i += 1
+  }
+  i
+}
+
+// ================================================================ the careful way
+
+// `inside`: the name of the member that holds this value.
+private fn without_nulls(v: jsonvalue.Value, inside: String, kind: Kind) -> jsonvalue.Value {
+  match v {
+    Obj(fields) -> {
+      var out = jsonvalue.Fields()
+      for i in 0..fields.len() {
+        let name = fields.name(i)
+        let value = fields.value(i)
+        match value {
+          Null -> {}
+          Number(text) -> out = out.set(name, kind.numbers.contains("{inside}.{name}") ? jsonvalue.string(text) : value)
+          _ -> out = out.set(name, without_nulls(value, name, kind))
+        }
+      }
+      jsonvalue.Obj(out)
+    }
+    Arr(items) -> {
+      var out: List[jsonvalue.Value] = []
+      for one in items {
+        out.push(without_nulls(one, inside, kind))
+      }
+      jsonvalue.Arr(out)
+    }
+    _ -> v
+  }
+}
+
+// The value without what is at `path`, from its step `n` on.
+private fn without(v: jsonvalue.Value, path: List[String], n: Int) -> jsonvalue.Value {
+  let step = path[n]
+  let last = n == path.len() - 1
+  match v {
+    Obj(fields) -> match fields.get(step) {
+      some(inner) -> last ? v.without(step) : v.with(step, without(inner, path, n + 1))
+      none -> v
+    }
+    Arr(items) -> {
+      let i = step.to_int() ?? -1
+      if i < 0 or i >= items.len() {
+        return v
+      }
+      var out = items
+      if last {
+        out.remove_at(i)
+      } else {
+        out[i] = without(items[i], path, n + 1)
+      }
+      jsonvalue.Arr(out)
+    }
+    _ -> v
+  }
+}

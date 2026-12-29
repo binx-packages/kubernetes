@@ -1,0 +1,218 @@
+/*
+  controllers/queue.bx: the names of what has to be looked at.
+
+  A name is in it once, however often something happens to it. It's given to one worker
+  at a time: what happens meanwhile makes it come again afterwards. After a failure it
+  waits, longer each time.
+
+  `Line` holds the rules, and is a plain value; `Queue` is the process that keeps one
+  for all the workers.
+*/
+
+import time
+
+// ================================================================ the rules
+
+type Line {
+  first_pause_ms: Int = 100
+  longest_pause_ms: Int = 300_000
+  // Those that can be given now, in order.
+  ready: List[String] = []
+  // Where each name is.
+  is_ready: Map[String, Bool] = {}
+  running: Map[String, Bool] = {}
+  // Asked for again while they run.
+  dirty: Map[String, Bool] = {}
+  // When each of those that wait may go, in milliseconds.
+  later: Map[String, Int] = {}
+  // How many times in a row each has failed.
+  failed: Map[String, Int] = {}
+
+  // Something happened to `key`.
+  var fn add(self, key: String) {
+    if self.running.has(key) {
+      self.dirty[key] = true
+    } else if not self.is_ready.has(key) {
+      self.later.remove(key)
+      self.is_ready[key] = true
+      self.ready.push(key)
+    }
+  }
+
+  // The same, at a moment to come. The sooner of two moments counts.
+  var fn add_at(self, key: String, at: Int) {
+    if self.is_ready.has(key) or at >= (self.later[key] ?? at + 1) {
+      return
+    }
+    self.later[key] = at
+  }
+
+  // Brings in those whose moment has come.
+  var fn tick(self, now: Int) {
+    for key in self.later.keys() {
+      if (self.later[key] ?? 0) <= now and not self.running.has(key) {
+        self.later.remove(key)
+        self.is_ready[key] = true
+        self.ready.push(key)
+      }
+    }
+  }
+
+  // The next one, which runs from now on.
+  var fn next(self) -> String? {
+    match self.ready.first() {
+      some(key) -> {
+        self.ready.remove_at(0)
+        self.is_ready.remove(key)
+        self.running[key] = true
+        key
+      }
+      none -> none
+    }
+  }
+
+  // It went well. `again_ms`: when to look at it once more, -1 for never.
+  var fn done(self, key: String, again_ms: Int, now: Int) {
+    self.failed.remove(key)
+    self.running.remove(key)
+    if self.dirty.has(key) {
+      self.dirty.remove(key)
+      self.add(key)
+    } else if again_ms >= 0 {
+      self.add_at(key, now + again_ms)
+    }
+  }
+
+  // It failed: later once more.
+  var fn lost(self, key: String, now: Int) {
+    let times = (self.failed[key] ?? 0) + 1
+    self.failed[key] = times
+    self.running.remove(key)
+
+    // What happened meanwhile is looked at then too.
+    self.dirty.remove(key)
+    self.add_at(key, now + self.pause(times))
+  }
+
+  // Twice as long each time, up to the longest.
+  private fn pause(self, times: Int) -> Int {
+    var ms = self.first_pause_ms
+    for _ in 1..times {
+      if ms >= self.longest_pause_ms {
+        break
+      }
+      ms = ms * 2
+    }
+    ms < self.longest_pause_ms ? ms : self.longest_pause_ms
+  }
+
+  // How long until the next moment, `most` at most. One that runs is in no hurry.
+  fn quiet_ms(self, now: Int, most: Int) -> Int {
+    var ms = most
+    for key in self.later.keys() {
+      let left = self.running.has(key) ? most : (self.later[key] ?? 0) - now
+      ms = left < ms ? left : ms
+    }
+    ms < 0 ? 0 : ms
+  }
+}
+
+// ================================================================ the process
+
+enum Mail {
+  Add(key: String)
+  AddLater(key: String, ms: Int)
+  Want(answer: Channel[String])
+  Went(key: String, again_ms: Int)
+  Lost(key: String)
+  Count(answer: Channel[Counts])
+  Over
+}
+
+// What a controller is at.
+type Counts {
+  // Those that can be looked at now, those that wait for their moment, and those that
+  // are being looked at.
+  ready: Int = 0
+  later: Int = 0
+  running: Int = 0
+  // How many times it went well, and how many it failed.
+  done: Int = 0
+  failed: Int = 0
+}
+
+type Queue {
+  mail: Channel[Mail]
+
+  fn add(self, key: String) {
+    self.mail.send(Add(key))
+  }
+
+  fn add_later(self, key: String, ms: Int) {
+    self.mail.send(AddLater(key, ms))
+  }
+
+  // Waits for the next one.
+  fn next(self, answer: Channel[String]) -> String {
+    self.mail.send(Want(answer))
+    answer.receive() ?? ""
+  }
+
+  fn went(self, key: String, again_ms: Int) {
+    self.mail.send(Went(key, again_ms))
+  }
+
+  fn lost(self, key: String) {
+    self.mail.send(Lost(key))
+  }
+
+  fn counts(self) -> Counts {
+    let answer: Channel[Counts] = channel(1)
+    self.mail.send(Count(answer))
+    match answer.receive_within(5_000) {
+      Message(c) -> c
+      _ -> Counts()
+    }
+  }
+}
+
+fn keep(mail: Channel[Mail], start: Line) {
+  var line = start
+  var waiting: List[Channel[String]] = []
+  var done = 0
+  var failed = 0
+  while true {
+    match mail.receive_within(line.quiet_ms(time.now_ms(), 60_000)) {
+      Message(m) -> match m {
+        Add(key) -> line.add(key)
+        AddLater(key, ms) -> line.add_at(key, time.now_ms() + ms)
+        Want(answer) -> waiting.push(answer)
+        Went(key, again_ms) -> {
+          done += 1
+          line.done(key, again_ms, time.now_ms())
+        }
+        Lost(key) -> {
+          failed += 1
+          line.lost(key, time.now_ms())
+        }
+        Count(answer) -> answer.send(Counts(line.ready.len(), line.later.len(), line.running.len(), done, failed))
+        Over -> return
+      }
+      _ -> {}
+    }
+    line.tick(time.now_ms())
+
+    // One name for each worker that waits.
+    while waiting.len() > 0 and line.ready.len() > 0 {
+      let key = line.next() ?? ""
+      waiting[0].send(key)
+      waiting.remove_at(0)
+    }
+  }
+}
+
+fn start(line: Line) -> Queue {
+  let mail: Channel[Mail] = channel()
+  spawn keep(mail, line)
+  Queue(mail)
+}

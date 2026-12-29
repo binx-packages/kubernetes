@@ -1,0 +1,253 @@
+/*
+  streams/session.bx: a command in a container, or the container's own one, over a
+  WebSocket: what it writes, what it's told, and how it ends.
+*/
+
+import calls.target.{Target}
+import cluster.answers
+import cluster.cluster.{Ask}
+import json
+import process
+import url
+import websocket
+
+// Kubernetes' names for the ways of talking, the newest first.
+let PROTOCOLS = ["v5.channel.k8s.io", "v4.channel.k8s.io"]
+
+// What to run, and how. Everything but the command has a default.
+type Command {
+  // The program and each of its words apart: no shell looks at them.
+  command: List[String] = []
+  // Needed when the pod has several containers.
+  container: String = ""
+  // What the program gets to read, for `exec`.
+  input: String = ""
+  // For `exec`: how long it may take in all, and how much it may write, in bytes.
+  timeout_ms: Int = 300_000
+  max_output: Int = 16_777_216
+  // For a session: whether the program gets what you write.
+  listens: Bool = true
+  // A terminal: for a shell that a person uses. What goes wrong comes with the rest.
+  terminal: Bool = false
+}
+
+// What comes from a command.
+enum Output {
+  // What it writes, and what it says goes wrong.
+  Written(data: Bytes)
+  Complained(data: Bytes)
+  // It ended, with its number: 0 is well.
+  Ended(code: Int)
+}
+
+type Session {
+  private socket: websocket.Socket
+
+  /*
+    Waits for the next piece. `Ended` is the last one; `none` means the connection was
+    closed without saying how the command ended.
+  */
+  fn receive(self) -> Output?! {
+    while true {
+      let data = match self.socket.receive()? {
+        some(m) -> bytes_of(m)
+        none -> return none
+      }
+      if data.len() == 0 {
+        continue
+      }
+      let rest = data.slice(1, data.len())
+      match data.byte(0) {
+        // Kubernetes opens each channel with an empty message.
+        1 -> if rest.len() > 0 {
+          return Written(rest)
+        }
+        2 -> if rest.len() > 0 {
+          return Complained(rest)
+        }
+        3 -> {
+          let code = how_it_ended(rest.to_string_lossy()) catch e {
+            self.socket.close()
+            return e
+          }
+          self.socket.close()
+          return Ended(code)
+        }
+        _ -> {}
+      }
+    }
+  }
+
+  // Gives the command something to read. false when it has ended.
+  @ignorable
+  fn write(self, text: String) -> Bool! {
+    self.write_bytes(text.to_bytes())
+  }
+
+  @ignorable
+  fn write_bytes(self, data: Bytes) -> Bool! {
+    let size = 32_768
+    var from = 0
+    while from < data.len() {
+      let to = from + size < data.len() ? from + size : data.len()
+      if not self.put(0, data.slice(from, to)) {
+        return false
+      }
+      from = to
+    }
+    self.socket.is_open()
+  }
+
+  // Says that there's nothing more to read. Clusters before 1.30 can't be told:
+  // Invalid.
+  fn end_input(self) -> ! {
+    if self.socket.protocol != "v5.channel.k8s.io" {
+      return Invalid("this cluster can't be told that the input ends: it needs Kubernetes 1.30")
+    }
+    let _ = self.put(255, "\0".to_bytes())
+  }
+
+  // The size of the terminal, in letters.
+  fn resize(self, columns: Int, rows: Int) -> ! {
+    let _ = self.put(4, "\{\"Width\":{columns},\"Height\":{rows}\}".to_bytes())
+  }
+
+  // Leaves. The command goes on, or not: that's up to the container.
+  fn close(self) {
+    self.socket.close()
+  }
+
+  private fn put(self, channel: Int, data: Bytes) -> Bool! {
+    var out: List[Byte] = [channel]
+    out.append(data)
+    self.socket.send_bytes(out.to_bytes())
+  }
+}
+
+// What a message holds, whichever kind it is.
+fn bytes_of(m: websocket.Message) -> Bytes {
+  match m {
+    Binary(b) -> b
+    Text(t) -> t.to_bytes()
+  }
+}
+
+// ================================================================ how it ended
+
+private type Cause {
+  reason: String = ""
+  message: String = ""
+}
+
+private type Details {
+  causes: List[Cause]? = none
+}
+
+private type Status {
+  status: String = ""
+  reason: String = ""
+  details: Details? = none
+}
+
+private fn how_it_ended(text: String) -> Int! {
+  let s: Status = json.decode(text) catch _ {
+    return Unavailable("the cluster ended the command without saying how")
+  }
+  if s.status == "Success" {
+    return 0
+  }
+  if s.reason == "NonZeroExitCode" {
+    for c in (s.details ?? Details()).causes ?? [] {
+      if c.reason == "ExitCode" {
+        return c.message.to_int() ?? 1
+      }
+    }
+  }
+  answers.failure_in(text, "the command couldn't run")
+}
+
+// ================================================================ starting
+
+fn exec(target: Target, name: String, c: Command) -> Session! {
+  if c.command.len() == 0 {
+    return Invalid("which command? Give at least the program")
+  }
+  open(target, name, c, "exec")
+}
+
+fn attach(target: Target, name: String, c: Command) -> Session! {
+  open(target, name, c, "attach")
+}
+
+private fn open(target: Target, name: String, c: Command, part: String) -> Session! {
+  var pod = target
+  pod.part = part
+  var query: List[String] = []
+  for word in c.command {
+    query.push("command={url.encode(word)}")
+  }
+  if c.container != "" {
+    query.push("container={url.encode(c.container)}")
+  }
+  query.append(["stdin={c.listens}", "stdout=true", "stderr={not c.terminal}", "tty={c.terminal}"])
+  let options = websocket.Options(max_message: 16_777_216, protocols: PROTOCOLS)
+  let socket = target.cluster.open_socket(Ask(path: pod.one(name, ""), what: pod.what("create", name)), query, options)
+  Session(socket)
+}
+
+// ================================================================ a whole command
+
+// What a command wrote, and how it ended.
+type CommandResult {
+  output: String
+  // What it said on the side of what goes wrong.
+  complaints: String
+  // 0 is well.
+  code: Int
+}
+
+// Runs a command to its end.
+fn run(target: Target, name: String, c: Command) -> CommandResult! {
+  var asked = c
+  asked.listens = c.input != ""
+  let session = exec(target, name, asked)
+  let ended: Channel[CommandResult!] = channel(1)
+  let worker = spawn work(session, c.input, c.max_output, ended)
+  match ended.receive_within(c.timeout_ms) {
+    Message(done) -> done
+    _ -> {
+      worker.stop()
+      session.close()
+      Unavailable("the command didn't end within {c.timeout_ms} ms")
+    }
+  }
+}
+
+private fn work(s: Session, input: String, most: Int, ended: Channel[CommandResult!]) {
+  let done: CommandResult! = finish(s, input, most)
+  s.close()
+  ended.send(done)
+}
+
+private fn finish(s: Session, input: String, most: Int) -> CommandResult! {
+  if input != "" {
+    s.write(input)
+    s.end_input()
+  }
+  var out: List[Byte] = []
+  var bad: List[Byte] = []
+  while true {
+    let next = match s.receive()? {
+      some(o) -> o
+      none -> return Unavailable("the connection ended before the command did")
+    }
+    match next {
+      Written(data) -> out.append(data)
+      Complained(data) -> bad.append(data)
+      Ended(code) -> return CommandResult(out.to_bytes().to_string_lossy(), bad.to_bytes().to_string_lossy(), code)
+    }
+    if out.len() + bad.len() > most {
+      return Invalid("the command wrote more than {most} bytes")
+    }
+  }
+}

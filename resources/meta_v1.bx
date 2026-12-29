@@ -1,0 +1,55 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import resources.choices
+import time
+
+type Condition {
+  lastTransitionTime: time.Time? = none
+  message: String? = none
+  observedGeneration: Int? = none
+  reason: String = ""
+  status: choices.ConditionStatus? = none
+  type: String = ""
+}
+
+type LabelSelector {
+  matchExpressions: List[LabelSelectorRequirement] = []
+  matchLabels: Map[String, String] = {}
+}
+
+type LabelSelectorRequirement {
+  key: String = ""
+  operator: choices.SelectorOperator? = none
+  values: List[String] = []
+}
+
+type ObjectMeta {
+  annotations: Map[String, String] = {}
+  creationTimestamp: time.Time? = none
+  deletionGracePeriodSeconds: Int? = none
+  deletionTimestamp: time.Time? = none
+  finalizers: List[String] = []
+  generateName: String = ""
+  generation: Int? = none
+  labels: Map[String, String] = {}
+  name: String = ""
+  namespace: String = ""
+  ownerReferences: List[OwnerReference] = []
+  resourceVersion: String = ""
+  selfLink: String = ""
+  uid: String = ""
+}
+
+type OwnerReference {
+  apiVersion: String = ""
+  blockOwnerDeletion: Bool? = none
+  controller: Bool? = none
+  kind: String = ""
+  name: String = ""
+  uid: String = ""
+}

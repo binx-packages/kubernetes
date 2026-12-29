@@ -1,0 +1,480 @@
+/*
+  tools/making/files.bx: the files of resources/, one for each group and version of
+  Kubernetes' API, and what the door exports from them.
+*/
+
+import jsonvalue
+import tools.making.spec
+
+let START = "// ---- made by tools/resources.bx: start"
+let END = "// ---- made by tools/resources.bx: end"
+
+type File {
+  name: String
+  text: String
+}
+
+type Made {
+  files: List[File]
+  exports: String
+  types: Int
+}
+
+// A set of values that fields take: an enum.
+type Choice {
+  name: String
+  values: List[String]
+}
+
+// Everything the makers of the files look at.
+type Work {
+  spec: spec.Spec
+  // The enum of a field, by "Type.field".
+  choices: Map[String, Choice]
+  // The types to make: their full names, and the short ones they get.
+  names: Map[String, String] = {}
+  // The enums that the types use, all in one file.
+  enums: List[Choice] = []
+
+  // ---------------------------------------------------------------- finding the types
+
+  // Adds a type and everything it's made of.
+  var fn gather(self, definition: String) -> ! {
+    if self.names.has(definition) or builtin(definition) != "" {
+      return
+    }
+    self.names[definition] = self.short_name(definition)
+    let d = self.spec.definition(definition)
+    let fields = d.get("properties") ?? jsonvalue.Null
+    for field in fields.keys() {
+      if field == "managedFields" {
+        continue
+      }
+      for inner in refs(fields.get(field) ?? jsonvalue.Null) {
+        self.gather(inner)?
+      }
+    }
+  }
+
+  // Pod, or DiscoveryEndpointPort when another group has an EndpointPort.
+  private fn short_name(self, definition: String) -> String {
+    let parts = definition.split(".")
+    let last = parts.last() ?? ""
+    if not self.names.values().contains(last) {
+      return last
+    }
+    let group = parts[parts.len() - 3]
+    group.slice(0, 1).upper() + group.slice(1, group.len()) + last
+  }
+
+  // ---------------------------------------------------------------- one type
+
+  // The enum of a field, by the type's short name or with its group and version.
+  private fn choice(self, definition: String, field: String) -> Choice? {
+    let parts = definition.split(".")
+    let last = parts.last() ?? ""
+    let n = parts.len()
+    match self.choices["{parts[n - 3]}.{parts[n - 2]}.{last}.{field}"] {
+      some(c) -> c
+      none -> self.choices["{last}.{field}"]
+    }
+  }
+
+  // The name of a type, as the file `here` writes it.
+  private fn type_name(self, definition: String, here: String) -> String {
+    let file = file_of(definition)
+    let name = self.names[definition] ?? ""
+    file == here ? name : "{file}.{name}"
+  }
+
+  // What a value is in BinX. `choice`: the enum of the field, "" for none.
+  private fn kind_of(self, v: jsonvalue.Value, here: String, choice: String) -> String {
+    let ref = spec.target(v)
+    if ref != "" {
+      let known = builtin(ref)
+      return known != "" ? known : self.type_name(ref, here)
+    }
+    match spec.text(v, "type") {
+      "string" -> choice != "" ? choice : spec.text(v, "format") == "date-time" ? "time.Time" : "String"
+      "integer" -> "Int"
+      "number" -> "Float"
+      "boolean" -> "Bool"
+      "array" -> "List[{self.kind_of(v.get("items") ?? jsonvalue.Null, here, choice)}]"
+      _ -> match v.get("additionalProperties") {
+        some(inner) -> "Map[String, {self.kind_of(inner, here, choice)}]"
+        none -> ""
+      }
+    }
+  }
+
+  // The lines of a type.
+  var fn write(self, definition: String, here: String, mark: String) -> String! {
+    let d = self.spec.definition(definition)
+    let required = strings(d.get("required") ?? jsonvalue.Null)
+    let fields = d.get("properties") ?? jsonvalue.Null
+    var lines: List[String] = []
+    if mark != "" {
+      lines.push(mark)
+    }
+    let name = self.names[definition] ?? ""
+    lines.push("type {name} \{")
+    for field in fields.keys() {
+      let v = fields.get(field) ?? jsonvalue.Null
+
+      // The name and the version are the type itself here; who changed what isn't kept.
+      if field == "apiVersion" and mark != "" or field == "kind" and mark != "" or field == "managedFields" {
+        continue
+      }
+      let choice = match self.choice(definition, field) {
+        some(c) -> {
+          self.declare(c)
+          "choices.{c.name}"
+        }
+        none -> ""
+      }
+      let kind = last_of(definition) == "GRPCAction" and field == "port" ? "String" : self.kind_of(v, here, choice)
+      if kind == "" {
+        lines.push("  // `{field}` can hold anything: read it as JSON.")
+        continue
+      }
+      if name == "Secret" and (field == "data" or field == "stringData") or name == "TokenRequestStatus" and field == "token" {
+        lines.push("  #[Sensitive]")
+      }
+      lines.push("  {field}: {kind}{default(kind, choice, required.contains(field) or name == "ObjectMeta" and kind == "String", field)}")
+    }
+    if lines.len() == (mark == "" ? 1 : 2) {
+      // Being there is all it says.
+      lines.push("  present: Bool? = none")
+    }
+    lines.push("\}\n")
+    lines.join("\n")
+  }
+
+  private var fn declare(self, c: Choice) {
+    for one in self.enums {
+      if one.name == c.name {
+        return
+      }
+    }
+    self.enums.push(c)
+  }
+
+  // The fields inside of `root` that hold a number or a text, as "httpGet.port": the
+  // field, and the one it's in. `kind`: "IntOrString", or "MicroTime" for moments that
+  // need six decimals. Probes have a number in "grpc.port" beside the texts of the
+  // others, so it's a text too.
+  fn special(self, root: String, kind: String) -> List[String] {
+    var out: List[String] = []
+
+    // Each type below the root once, with every field that leads to it.
+    var places: Map[String, List[String]] = {}
+    places[root] = [""]
+    var waiting = [root]
+    while waiting.len() > 0 {
+      let definition = waiting.pop() ?? ""
+      let d = self.spec.definition(definition) catch jsonvalue.Null
+      let fields = d.get("properties") ?? jsonvalue.Null
+      for field in fields.keys() {
+        for ref in refs(fields.get(field) ?? jsonvalue.Null) {
+          match places[ref] {
+            some(known) -> if not known.contains(field) {
+              var more = known
+              more.push(field)
+              places[ref] = more
+            }
+            none -> {
+              places[ref] = [field]
+              waiting.push(ref)
+            }
+          }
+        }
+      }
+    }
+
+    for definition in places.keys() {
+      let d = self.spec.definition(definition) catch jsonvalue.Null
+      let fields = d.get("properties") ?? jsonvalue.Null
+      for field in fields.keys() {
+        let grpc = kind == "IntOrString" and last_of(definition) == "GRPCAction" and field == "port"
+        if grpc or spec.target(fields.get(field) ?? jsonvalue.Null).ends_with(".{kind}") {
+          for inside in places[definition] ?? [] {
+            out.push("{inside}.{field}")
+          }
+        }
+      }
+    }
+    out.sort()
+    out
+  }
+}
+
+// ================================================================ small questions
+
+// BinX's own type for one of Kubernetes' special ones, or "".
+private fn builtin(definition: String) -> String {
+  match definition.split(".").last() ?? "" {
+    "IntOrString", "Quantity" -> "String"
+    "Time", "MicroTime" -> "time.Time"
+    _ -> ""
+  }
+}
+
+// "Pod" for "io.k8s.api.core.v1.Pod".
+private fn last_of(definition: String) -> String {
+  definition.split(".").last() ?? ""
+}
+
+// "core_v1" for "io.k8s.api.core.v1.Pod".
+private fn file_of(definition: String) -> String {
+  let parts = definition.split(".")
+  "{parts[parts.len() - 3]}_{parts[parts.len() - 2]}"
+}
+
+// The types that a field's description names.
+private fn refs(v: jsonvalue.Value) -> List[String] {
+  let ref = spec.target(v)
+  if ref != "" {
+    return [ref]
+  }
+  match v.get("items") {
+    some(inner) -> refs(inner)
+    none -> match v.get("additionalProperties") {
+      some(inner) -> refs(inner)
+      none -> []
+    }
+  }
+}
+
+private fn strings(v: jsonvalue.Value) -> List[String] {
+  var out: List[String] = []
+  for one in v.items() {
+    out.push(one.as_string() ?? "")
+  }
+  out
+}
+
+// What a field holds when the answer doesn't have it.
+private fn default(kind: String, choice: String, required: Bool, field: String) -> String {
+  if kind.starts_with("List[") {
+    return " = []"
+  }
+  if kind.starts_with("Map[") {
+    return " = \{\}"
+  }
+  if choice != "" or kind == "time.Time" {
+    return "? = none"
+  }
+  let plain = match kind {
+    "String" -> "\"\""
+    "Int" -> "0"
+    "Float" -> "0.0"
+    "Bool" -> "false"
+    _ -> "{kind}()"
+  }
+
+  // `pod.spec.containers`, without asking whether there is a spec.
+  let always = field == "metadata" or field == "spec" or field == "status" and plain.ends_with("()")
+  required or always ? " = {plain}" : "? = none"
+}
+
+// "persistent_volume_claims" for PersistentVolumeClaim and persistentvolumeclaims.
+private fn method_name(kind: String, resource: String) -> String {
+  var out = ""
+  for i in 0..kind.len() {
+    let b = kind.byte(i)
+    let big = b >= 65 and b <= 90
+    let next_small = i + 1 < kind.len() and kind.byte(i + 1) >= 97
+    let before_small = i > 0 and kind.byte(i - 1) >= 97
+    if big and i > 0 and (before_small or next_small) {
+      out = out + "_"
+    }
+    if i < resource.len() {
+      out = out + resource.slice(i, i + 1)
+    }
+  }
+  out + resource.slice(kind.len() < resource.len() ? kind.len() : resource.len(), resource.len())
+}
+
+private fn quoted(list: List[String]) -> String {
+  var out: List[String] = []
+  for one in list {
+    out.push("\"{one}\"")
+  }
+  out.join(", ")
+}
+
+// ================================================================ tools/choices.txt
+
+fn read_choices(text: String) -> Map[String, Choice]! {
+  var out: Map[String, Choice] = {}
+  var now = Choice("", [])
+  for line in text.split("\n") {
+    if line.trim() == "" or line.starts_with("#") {
+      continue
+    }
+    var fields = line.slice(1, line.len())
+    if not line.starts_with("+") {
+      let parts = line.split("|")
+      if parts.len() != 3 {
+        return Invalid("tools/choices.txt: a line is `Name | values | fields`, and this one isn't: {line}")
+      }
+      now = Choice(parts[0].trim(), parts[1].trim().split(" "))
+      fields = parts[2]
+    }
+    for field in fields.trim().split(" ") {
+      out[field] = now
+    }
+  }
+  out
+}
+
+private fn write_enum(c: Choice) -> String {
+  var lines = ["enum {c.name} \{"]
+  for v in c.values {
+    lines.push("  {c.name}{v} = \"{v}\"")
+  }
+  lines.push("\}\n")
+  lines.join("\n")
+}
+
+// ================================================================ the files
+
+fn make(description: spec.Spec, wanted: List[String], choices: String, release: String) -> Made! {
+  var work = Work(description, read_choices(choices))
+  var roots: Map[String, spec.Root] = {}
+  for one in wanted {
+    match description.roots[one] {
+      some(root) -> {
+        roots[root.definition] = root
+        work.gather(root.definition)?
+      }
+      none -> return NotFound("the description has no {one}, which tools/kinds.txt asks for")
+    }
+  }
+
+  // The types of each file, in alphabetical order.
+  var by_file: Map[String, List[String]] = {}
+  for definition in work.names.keys() {
+    var list = by_file[file_of(definition)] ?? []
+    list.push(definition)
+    by_file[file_of(definition)] = list
+  }
+
+  var names = by_file.keys()
+  names.sort()
+  var files: List[File] = []
+  var exports: List[String] = []
+  for name in names {
+    var list = by_file[name] ?? []
+    list.sort()
+    var types: List[String] = []
+    var methods: List[String] = []
+    var offered: List[String] = []
+    for definition in list {
+      let mark = match roots[definition] {
+        some(root) -> {
+          methods.push(method(root, work.names[definition] ?? ""))
+          mark_of(work, root)
+        }
+        none -> ""
+      }
+      let lines = work.write(definition, name, mark)
+      types.push(lines)
+      offered.push(work.names[definition] ?? "")
+    }
+    let body = types.join("\n")
+    files.push(File(name, assemble(name, release, body, methods, names)))
+    offered.sort()
+    exports.push("export resources.{name}.\{{offered.join(", ")}\}")
+  }
+  work.enums.sort_by(fn(c) => c.name)
+  var enums: List[String] = []
+  var offered: List[String] = []
+  for c in work.enums {
+    enums.push(write_enum(c))
+    offered.push(c.name)
+  }
+  files.push(File("choices", assemble("choices", release, enums.join("\n"), [], [])))
+
+  // All of the kinds, for what has to know them.
+  var kinds: List[String] = []
+  for one in wanted {
+    match description.roots[one] {
+      some(r) -> kinds.push("    Kind(\"{r.group}\", \"{r.version}\", \"{r.kind}\", \"{r.resource}\", {r.namespaced}),")
+      none -> {}
+    }
+  }
+  let list = "// The kinds with a type in this package.\nfn known() -> List[Kind] \{\n  [\n{kinds.join("\n")}\n  ]\n\}\n"
+  files.push(File("kinds", assemble("kinds", release, "import calls.kind.\{Kind\}\n\n{list}", [], [])))
+  exports.push("export resources.choices.\{{offered.join(", ")}\}")
+  Made(files, exports.join("\n"), work.names.len())
+}
+
+private fn mark_of(work: Work, root: spec.Root) -> String {
+  var parts: List[String] = []
+  if root.group != "" {
+    parts.push("group: \"{root.group}\"")
+  }
+  parts.push("version: \"{root.version}\"")
+  parts.push("resource: \"{root.resource}\"")
+  if not root.namespaced {
+    parts.push("namespaced: false")
+  }
+  let numbers = work.special(root.definition, "IntOrString")
+  if numbers.len() > 0 {
+    parts.push("numbers: [{quoted(numbers)}]")
+  }
+  let precise = work.special(root.definition, "MicroTime")
+  if precise.len() > 0 {
+    parts.push("precise: [{quoted(precise)}]")
+  }
+  "#[Resource({parts.join(", ")})]"
+}
+
+private fn method(root: spec.Root, name: String) -> String {
+  let title = method_name(root.kind, root.resource)
+  "  fn {title}(self) -> Api[{name}] \{\n    {name}.on(self)\n  \}\n"
+}
+
+private fn assemble(name: String, release: String, body: String, methods: List[String], files: List[String]) -> String {
+  var imports: List[String] = []
+  for other in files {
+    if other != name and body.contains("{other}.") {
+      imports.push("import resources.{other}")
+    }
+  }
+  if body.contains("choices.") {
+    imports.push("import resources.choices")
+  }
+  if body.contains("time.Time") {
+    imports.push("import time")
+  }
+  if methods.len() > 0 {
+    imports.push("import calls.api.\{Api, Resource\}")
+    imports.push("import cluster.cluster.\{Cluster\}")
+  }
+  var parts = [
+    "/*\n  Made by tools/resources.bx from Kubernetes' description of its API ({release},\n  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those\n  of the manifests, and what each one means is in Kubernetes' API reference:\n  https://kubernetes.io/docs/reference/kubernetes-api/\n*/\n",
+  ]
+  if imports.len() > 0 {
+    imports.sort()
+    parts.push(imports.join("\n") + "\n")
+  }
+  parts.push(body)
+  if methods.len() > 0 {
+    parts.push("extend Cluster \{\n{methods.join("\n")}\}\n")
+  }
+  parts.join("\n")
+}
+
+// ================================================================ the door
+
+// The door's text with other exports between its two marks.
+fn with_exports(door: String, exports: String) -> String! {
+  let from = door.find(START) ?? -1
+  let to = door.find(END) ?? -1
+  if from < 0 or to < from {
+    return Invalid("the door needs the two lines `{START}` and `{END}`, for what's made to go between them")
+  }
+  "{door.slice(0, from)}{START}\n{exports}\n{door.slice(to, door.len())}"
+}

@@ -1,0 +1,188 @@
+/*
+  webhooks/admission.bx: a program that the cluster asks before it keeps a resource, or
+  to turn one version of it into another. Your web server gives it the request.
+*/
+
+import base64
+import calls.access.{Person}
+import calls.api.{Api}
+import http
+import json
+import jsonpatch
+import jsonvalue
+
+// What somebody wants to do.
+enum Operation {
+  OperationCreate = "CREATE"
+  OperationUpdate = "UPDATE"
+  OperationDelete = "DELETE"
+  OperationConnect = "CONNECT"
+}
+
+// The question.
+type Admission[T] {
+  uid: String
+  operation: Operation
+  name: String
+  namespace: String
+  // "status", "scale", or "".
+  part: String
+  // Who wants it.
+  user: Person
+  // Nothing will be kept: don't do anything outside either.
+  dry_run: Bool
+  // As it would be; none when it's deleted.
+  item: T?
+  // As it was; none when it's new.
+  before: T?
+}
+
+// The answer.
+enum Verdict[T] {
+  Allow
+  // With words for the person who did it: they show in kubectl.
+  AllowWith(warnings: List[String])
+  // As it should be instead.
+  Instead(item: T)
+  Deny(message: String)
+}
+
+private type Request {
+  uid: String = ""
+  operation: Operation = "CREATE"
+  name: String = ""
+  namespace: String = ""
+  subResource: String = ""
+  userInfo: Person = Person()
+  dryRun: Bool = false
+}
+
+private type Review {
+  request: Request = Request()
+}
+
+/*
+  Answers one request of the cluster:
+
+    fn check(req: http.Request) -> http.Response \{
+      kubernetes.admit(cluster.pods(), req, fn(a) => rule(a))
+    \}
+
+  When `decide` fails, the answer is no, with its message.
+*/
+fn admit[T](api: Api[T], req: http.Request, decide: fn(Admission[T]) -> Verdict[T]!) -> http.Response {
+  let asked: Admission[T]! = question(api, req.body)
+  match asked {
+    ok(a) -> {
+      let verdict: Verdict[T]! = decide(a)
+      let answer: Verdict[T] = match verdict {
+        ok(v) -> v
+        err(e) -> refused(e.message)
+      }
+      reply("AdmissionReview", "admission.k8s.io/v1", response(api, a, answer))
+    }
+    err(e) -> http.text(e.message).status(400)
+  }
+}
+
+private fn refused[T](message: String) -> Verdict[T] {
+  Deny(message)
+}
+
+private fn question[T](api: Api[T], body: String) -> Admission[T]! {
+  let tree = jsonvalue.parse(body) catch _ {
+    return Invalid("this isn't a request of a cluster")
+  }
+  let r = tree.get("request") ?? jsonvalue.Null
+  let small = jsonvalue.object().value("request", without_null(r.without("object").without("oldObject"))).done()
+  let review: Review = json.decode(small.encode()) catch e {
+    return Invalid("this isn't a request of a cluster: {e.message}")
+  }
+  let q = review.request
+  if q.uid == "" {
+    return Invalid("this isn't a request of a cluster: it has no uid")
+  }
+  Admission(q.uid, q.operation, q.name, q.namespace, q.subResource, q.userInfo, q.dryRun, item(api, r, "object"), item(api, r, "oldObject"))
+}
+
+private fn without_null(v: jsonvalue.Value) -> jsonvalue.Value {
+  var out = v
+  for key in v.keys() {
+    if (v.get(key) ?? jsonvalue.Null).is_null() {
+      out = out.without(key)
+    }
+  }
+  out
+}
+
+private fn item[T](api: Api[T], r: jsonvalue.Value, name: String) -> T?! {
+  let v = r.get(name) ?? jsonvalue.Null
+  if v.is_null() {
+    return none
+  }
+  let full: T = api.parse(v.encode())
+  full
+}
+
+private fn response[T](api: Api[T], a: Admission[T], v: Verdict[T]) -> jsonvalue.Value {
+  let out = jsonvalue.object().string("uid", a.uid)
+  match v {
+    Allow -> out.bool("allowed", true).done()
+    AllowWith(warnings) -> out.bool("allowed", true).value("warnings", jsonvalue.strings(warnings)).done()
+    Deny(message) -> out.bool("allowed", false).value("status", jsonvalue.object().string("message", message).int("code", 403).done()).done()
+    Instead(item) -> {
+      let steps = match a.item {
+        some(old) -> difference(api.text(old), api.text(item))
+        none -> "[]"
+      }
+      out.bool("allowed", true).string("patchType", "JSONPatch").string("patch", base64.encode(steps.to_bytes())).done()
+    }
+  }
+}
+
+private fn difference(before: String, after: String) -> String {
+  jsonpatch.make_text(before, after) ?? "[]"
+}
+
+private fn reply(kind: String, version: String, response: jsonvalue.Value) -> http.Response {
+  let all = jsonvalue.object().string("apiVersion", version).string("kind", kind).value("response", response).done()
+  http.Response(200, "application/json", all.encode(), [], http.NotStreamed)
+}
+
+// ================================================================ versions
+
+/*
+  Answers a cluster that wants resources in another version (`ConversionReview`).
+  `turn` gets one, and the version that it should have: "cafe.example.com/v2".
+*/
+fn convert(req: http.Request, turn: fn(jsonvalue.Value, String) -> jsonvalue.Value!) -> http.Response {
+  let r = match jsonvalue.parse(req.body) {
+    ok(tree) -> tree.get("request") ?? jsonvalue.Null
+    err(_) -> jsonvalue.Null
+  }
+  let uid = (r.get("uid") ?? jsonvalue.Null).as_string() ?? ""
+  let version = (r.get("desiredAPIVersion") ?? jsonvalue.Null).as_string() ?? ""
+  if uid == "" or version == "" {
+    return http.text("this isn't a request of a cluster").status(400)
+  }
+  let out = jsonvalue.object().string("uid", uid)
+  let done: List[jsonvalue.Value]! = converted((r.get("objects") ?? jsonvalue.Null).items(), version, turn)
+  match done {
+    ok(all) -> {
+      let good = jsonvalue.object().string("status", "Success").done()
+      reply("ConversionReview", "apiextensions.k8s.io/v1", out.value("result", good).value("convertedObjects", jsonvalue.array(all)).done())
+    }
+    err(e) -> {
+      let bad = jsonvalue.object().string("status", "Failed").string("message", e.message).done()
+      reply("ConversionReview", "apiextensions.k8s.io/v1", out.value("result", bad).done())
+    }
+  }
+}
+
+private fn converted(items: List[jsonvalue.Value], version: String, turn: fn(jsonvalue.Value, String) -> jsonvalue.Value!) -> List[jsonvalue.Value]! {
+  var out: List[jsonvalue.Value] = []
+  for one in items {
+    out.push(turn(one, version)?.with("apiVersion", jsonvalue.string(version)))
+  }
+  out
+}

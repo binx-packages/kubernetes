@@ -1,0 +1,179 @@
+import resources.core_v1
+import calls.access.{Person, Question}
+import calls.values.{Applying, FileResult}
+import cluster.cluster
+import http
+import jsonvalue
+import testing.pretend.{Pretending}
+import tests.helping
+
+let CAFE = "
+apiVersion: v1
+kind: Namespace
+metadata: \{name: montreal\}
+---
+# The shop itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata: \{name: shop, namespace: montreal\}
+spec: \{replicas: 2\}
+---
+---
+apiVersion: v1
+kind: List
+items:
+- apiVersion: v1
+  kind: ConfigMap
+  metadata: \{name: menu\}
+  data: \{latte: '5.25', empty: ''\}
+"
+
+let KIND = "
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: \{name: espressos.cafe.example.com\}
+spec:
+  group: cafe.example.com
+  scope: Namespaced
+  names: \{kind: Espresso, plural: espressos\}
+  versions: [\{name: v1\}]
+"
+
+let ONE = "
+apiVersion: cafe.example.com/v1
+kind: Espresso
+metadata: \{name: allonge\}
+spec: \{shots: 2, nothing: null, list: []\}
+"
+
+fn why[T](got: T!) -> String {
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn told(list: List[FileResult]) -> List[String] {
+  var out: List[String] = []
+  for one in list {
+    out.push("{one.kind} {one.namespace}/{one.name}")
+  }
+  out
+}
+
+// ================================================================ files
+
+fn test_a_whole_file_is_applied_and_deleted() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  assert_eq(told(c.apply_yaml(CAFE)), ["Namespace /montreal", "Deployment montreal/shop", "ConfigMap default/menu"])
+  assert_eq(c.config_maps().get("menu")?.data, {"latte": "5.25", "empty": ""})
+  let again = c.apply_yaml(CAFE.replace("replicas: 2", "replicas: 3"))
+  assert_eq((again[1].value.path("spec.replicas") ?? jsonvalue.Null).as_int(), 3)
+
+  assert_eq(told(c.delete_yaml(CAFE)), ["ConfigMap /menu", "Deployment montreal/shop", "Namespace /montreal"])
+  assert_eq(c.delete_yaml(CAFE).len(), 0)
+}
+
+fn test_a_file_with_settings() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let done = c.apply_yaml_with(CAFE, Applying("cafe", true, true))
+  assert_eq(done.len(), 3)
+  assert_eq(c.config_maps().list().len(), 0)
+}
+
+fn test_a_kind_and_the_first_of_it_in_one_file() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  assert_eq(told(c.apply_yaml("{KIND}---{ONE}")), ["CustomResourceDefinition /espressos.cafe.example.com", "Espresso default/allonge"])
+  let cafes = c.resource("cafe.example.com/v1", "Espresso")
+  let one = cafes.get("allonge")
+  assert_eq((one.path("spec.shots") ?? jsonvalue.Null).as_int(), 2)
+  assert_eq(one.path("spec.list") ?? jsonvalue.Null, jsonvalue.array([]))
+  assert_eq(why(c.apply_yaml(ONE.replace("Espresso", "Tea"))), "Tea allonge: the cluster has no Tea in cafe.example.com/v1")
+  assert_eq(why(c.apply_yaml_with("{KIND}---{ONE.replace("Espresso", "Tea")}", Applying(new_kind_ms: 100))), "Tea allonge: the cluster has no Tea in cafe.example.com/v1")
+}
+
+fn test_a_file_that_is_not_one() -> ! {
+  let c = pretend.pretend()?.cluster()
+  let words = "a part of this file isn't a resource: it needs apiVersion, kind and metadata.name"
+  for text in ["just words", "kind: Pod", "apiVersion: v1\nkind: Pod", "apiVersion: v1\nkind: List\nitems: [1]", "items: [a]"] {
+    assert_eq(why(c.apply_yaml(text)), words)
+  }
+  assert(why(c.apply_yaml("a: [")) != "it worked")
+  assert_eq(c.apply_yaml("").len(), 0)
+}
+
+fn test_a_failure_says_which_one_it_was() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let _ = c.apply_yaml(CAFE)
+  there.fail(403, "Forbidden", "you may not", 1, 0)
+  assert_eq(why(c.apply_yaml(CAFE)), "Namespace montreal: you may not")
+  there.fail(403, "Forbidden", "you may not", 1, 0)
+  assert_eq(why(c.delete_yaml(CAFE)), "ConfigMap menu: you may not")
+
+  // Asking which kinds there are can be refused too.
+  let fresh = there.cluster().with_token("other")
+  let other = cluster.at(fresh.server)
+  there.fail(403, "Forbidden", "not even that", 1, 0)
+  assert_eq(why(other.apply_yaml(CAFE)), "Namespace montreal: not even that")
+}
+
+// ================================================================ any kind
+
+fn test_values_of_a_kind_with_a_type() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let maps = c.resource("v1", "ConfigMap")
+  let made = maps.create(jsonvalue.parse('{"metadata":{"name":"menu","managedFields":[]},"data":{"a":"b"}}'))
+  assert_eq((made.get("kind") ?? jsonvalue.Null).as_string(), "ConfigMap")
+  let all = maps.list()
+  assert_eq(all[0].keys().slice(0, 2), ["apiVersion", "kind"])
+  let changed = maps.change("menu", fn(v: jsonvalue.Value) => v.with("data", jsonvalue.parse('{"a":"c"}') ?? jsonvalue.Null))
+  assert_eq((changed.path("data.a") ?? jsonvalue.Null).as_string(), "c")
+  let seen = maps.wait_for("menu", 2_000, fn(v: jsonvalue.Value) => v.has("data"))
+  assert(seen.has("metadata"))
+
+  // Metadata that isn't as it should be still has a name.
+  assert_eq(values.meta_of(jsonvalue.parse('{"metadata":{"name":"a","namespace":"b","labels":7}}')).namespace, "b")
+  assert_eq(values.meta_of(jsonvalue.Null).name, "")
+}
+
+fn test_what_a_cluster_has() -> ! {
+  let c = pretend.pretend()?.cluster()
+  assert_eq(c.version()?.gitVersion, "v1.38.0-pretend")
+  assert(c.is_ready())
+  let versions = c.api_versions()
+  assert_eq(versions[0], "v1")
+  assert(versions.contains("apps/v1"))
+  let kinds = c.kinds("apps/v1")
+  assert_eq(kinds[0].kind.resource, "deployments")
+  assert(kinds[0].verbs.contains("watch"))
+  assert_eq(why(c.kind_of("apps/v1", "Pod")), "the cluster has no Pod in apps/v1")
+  for bad in ["", "a/b/c", "apps/", "a%2f/v1", "../v1", "a?/v1", "a/v1#"] {
+    assert(why(c.kinds(bad)).contains("isn't a group and a version"))
+  }
+}
+
+fn test_groups_with_several_versions() -> ! {
+  let answers = [helping.json(200, '{"versions":["v1"]}'), helping.json(200, '{"groups":[{"name":"a","versions":[{"groupVersion":"a/v1beta1"},{"groupVersion":"a/v1"}],"preferredVersion":{"groupVersion":"a/v1"}},{"name":"b","versions":[{"groupVersion":"b/v2"}]}]}')]
+  let c = helping.answering(helping.in_turn(answers))
+  assert_eq(c.api_versions(), ["v1", "a/v1", "a/v1beta1", "b/v2"])
+  let sick = helping.answering(fn(_req: http.Request) => helping.json(500, ""))?.with_attempts(1)
+  assert(not sick.is_ready())
+}
+
+// ================================================================ who and what
+
+fn test_who_may_do_what() -> ! {
+  let there = pretend.pretend_with(Pretending(forbidden: ["delete pods"], tokens: {"good": "ada"}))
+  let c = there.cluster()
+  assert(c.can(Question("get", "pods")))
+  assert(not c.can(Question("delete", "pods", namespace: "montreal")))
+  assert(not c.can_person(Person("bob", groups: ["team"]), Question("delete", "pods")))
+  assert_eq(c.who_am_i()?.username, "pretend-user")
+  assert_eq(c.check_token("good", [])?.username, "ada")
+  assert_eq(why(c.check_token("bad", ["cafe"])), "the cluster doesn't know this token")
+}

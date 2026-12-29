@@ -1,0 +1,39 @@
+/*
+  calls/kind.bx: what the package knows about a kind of resource.
+*/
+
+// A kind of resource, and where a cluster keeps it.
+type Kind {
+  // "apps", or "" for the first ones (pods, services...).
+  group: String = ""
+  // "v1", "v1beta1"...
+  version: String = "v1"
+  // "Deployment".
+  kind: String
+  // Its name in addresses: "deployments".
+  resource: String
+  // Whether each one is in a namespace.
+  namespaced: Bool = true
+  // Fields that hold a number or a text, as "httpGet.port": the field, and the one
+  // it's in.
+  numbers: List[String] = []
+  // Moments that Kubernetes wants with six decimals, written the same way.
+  precise: List[String] = []
+  // Read and written as it is: for JSON values, which have no type.
+  raw: Bool = false
+
+  // "apps/v1", or "v1": the first line of a manifest.
+  fn api_version(self) -> String {
+    self.group == "" ? self.version : "{self.group}/{self.version}"
+  }
+
+  // "/apis/apps/v1", or "/api/v1".
+  fn root(self) -> String {
+    self.group == "" ? "/api/{self.version}" : "/apis/{self.group}/{self.version}"
+  }
+
+  // "deployments.apps", as in Kubernetes' messages.
+  fn text(self) -> String {
+    self.group == "" ? self.resource : "{self.resource}.{self.group}"
+  }
+}

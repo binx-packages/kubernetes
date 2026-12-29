@@ -1,0 +1,172 @@
+/*
+  cluster/identity.bx: who a program is for a cluster: a token, a file with a token
+  that changes, a certificate, a name and a password, or a program that says it.
+*/
+
+import cluster.files
+import fs
+import json
+import shared
+import time
+
+/*
+  A program that a kubeconfig names to get credentials (`exec`): `aws eks get-token`,
+  `gke-gcloud-auth-plugin` and the like. The package doesn't start programs: yours
+  does, or not, by giving a function that takes this (see the README).
+*/
+type Plugin {
+  command: String
+  args: List[String] = []
+  // What the program finds in its environment, beside what is there.
+  env: Map[String, String] = {}
+  // What to say to a person when the program isn't there.
+  hint: String = ""
+}
+
+// What a program answers: an `ExecCredential`.
+private type PluginStatus {
+  #[Sensitive]
+  token: String = ""
+  clientCertificateData: String = ""
+  #[Sensitive]
+  clientKeyData: String = ""
+  expirationTimestamp: time.Time? = none
+}
+
+private type PluginAnswer {
+  status: PluginStatus? = none
+}
+
+// What goes with one request.
+type Credentials {
+  #[Sensitive]
+  token: String = ""
+  // The files of a certificate and its key.
+  cert: String = ""
+  key: String = ""
+}
+
+type Identity {
+  #[Sensitive]
+  token: String = ""
+  // Read again every minute: Kubernetes renews the tokens of pods.
+  token_file: String = ""
+  user: String = ""
+  #[Sensitive]
+  password: String = ""
+  cert: String = ""
+  key: String = ""
+  plugin: Plugin? = none
+  run_plugin: (fn(Plugin) -> String!)? = none
+
+  // Whether other credentials may come when these are refused.
+  fn renews(self) -> Bool {
+    match self.plugin {
+      some(_) -> true
+      none -> self.token_file != ""
+    }
+  }
+}
+
+/*
+  The credentials of a cluster, for all the processes that use it.
+
+  Only one process at a time reads the file or runs the program: the others wait for
+  what it finds.
+*/
+type Keeper {
+  kept: shared.Table[String, Credentials]
+  turn: Channel[Bool]
+
+  fn credentials(self, who: Identity) -> Credentials! {
+    if not who.renews() {
+      return Credentials(who.token, who.cert, who.key)
+    }
+    match self.kept.get("now") {
+      some(c) -> return c
+      none -> {}
+    }
+
+    // A turn lost with the process that had it is over after a minute.
+    let mine = self.turn.send_within(true, 60_000)
+    let found: Credentials! = match self.kept.get("now") {
+      some(c) -> c
+      none -> self.fresh(who)
+    }
+    if mine {
+      let _ = self.turn.receive_within(0)
+    }
+    found
+  }
+
+  // The server refused them: the next request asks for others.
+  fn forget(self) {
+    let _ = self.kept.forget("now")
+  }
+
+  private fn fresh(self, who: Identity) -> Credentials! {
+    match who.plugin {
+      some(p) -> {
+        let got = from_plugin(p, who.run_plugin)
+        self.kept.put_for("now", got.credentials, got.ms)
+        got.credentials
+      }
+      none -> {
+        let written = fs.read(who.token_file) catch e {
+          return Unauthorized("can't read the token: {e.message}")
+        }
+        let text = written.trim()
+        if text == "" {
+          return Unauthorized("the token file {who.token_file} is empty")
+        }
+        let c = Credentials(text, who.cert, who.key)
+        self.kept.put_for("now", c, 60_000)
+        c
+      }
+    }
+  }
+}
+
+fn keeper() -> Keeper {
+  let kept: shared.Table[String, Credentials] = shared.table()
+  Keeper(kept, channel(1))
+}
+
+// ================================================================ programs
+
+private type Fresh {
+  credentials: Credentials
+  // How long they can be used.
+  ms: Int
+}
+
+private fn from_plugin(p: Plugin, run: (fn(Plugin) -> String!)?) -> Fresh! {
+  let give = match run {
+    some(f) -> f
+    none -> return Forbidden("the kubeconfig wants to run the program {p.command} for its credentials, and this program doesn't allow it: give kubernetes.Finding a `run_plugin`")
+  }
+  let text = give(p) catch e {
+    return Unauthorized("{p.command} gave no credentials: {e.message}{p.hint == "" ? "" : "\n{p.hint}"}")
+  }
+
+  // What it says is a secret: no failure shows it.
+  let answer: PluginAnswer = json.decode(text) catch _ {
+    return Unauthorized("{p.command} didn't answer with an ExecCredential")
+  }
+  let s = answer.status ?? PluginStatus()
+  if s.token == "" and s.clientCertificateData == "" {
+    return Unauthorized("{p.command} answered without a token or a certificate")
+  }
+  if (s.clientCertificateData == "") != (s.clientKeyData == "") {
+    return Unauthorized("{p.command} answered with a certificate or a key, and not both")
+  }
+  let cert = s.clientCertificateData == "" ? "" : files.secret_file(s.clientCertificateData)
+  let key = s.clientKeyData == "" ? "" : files.secret_file(s.clientKeyData)
+
+  // Asked again a little before they end; an hour later when they don't say.
+  let ms = match s.expirationTimestamp {
+    some(end) -> end.unix_ms() - time.now().unix_ms() - 10_000
+    none -> 3_600_000
+  }
+  Fresh(Credentials(s.token, cert, key), ms < 1_000 ? 1_000 : ms)
+}

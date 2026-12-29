@@ -1,0 +1,140 @@
+/*
+  calls/access.bx: who somebody is for the cluster, and what they may do.
+*/
+
+import cluster.cluster.{Ask, Cluster}
+import json
+import texts.tidy
+
+// What somebody may do with a resource.
+enum Verb {
+  VerbGet = "get"
+  VerbList = "list"
+  VerbWatch = "watch"
+  VerbCreate = "create"
+  VerbUpdate = "update"
+  VerbPatch = "patch"
+  VerbDelete = "delete"
+  VerbDeleteAll = "deletecollection"
+  VerbAny = "*"
+}
+
+// A question: may I ... ?
+type Question {
+  verb: Verb
+  // "pods", "deployments".
+  resource: String
+  group: String = ""
+  // "log", "exec", "status".
+  part: String = ""
+  // "": all of them.
+  namespace: String = ""
+  name: String = ""
+}
+
+// Somebody, as the cluster knows them.
+type Person {
+  username: String = ""
+  uid: String = ""
+  groups: List[String] = []
+}
+
+private type Attributes {
+  namespace: String
+  verb: Verb
+  group: String
+  resource: String
+  subresource: String
+  name: String
+}
+
+private type ReviewSpec {
+  resourceAttributes: Attributes
+  user: String? = none
+  groups: List[String]? = none
+  uid: String? = none
+}
+
+private type Review {
+  apiVersion: String = "authorization.k8s.io/v1"
+  kind: String
+  spec: ReviewSpec
+}
+
+private type Allowed {
+  allowed: Bool = false
+}
+
+private type ReviewAnswer {
+  status: Allowed = Allowed()
+}
+
+private type WhoStatus {
+  userInfo: Person = Person()
+}
+
+private type WhoAnswer {
+  status: WhoStatus = WhoStatus()
+}
+
+private type TokenSpec {
+  #[Sensitive]
+  token: String
+  audiences: List[String]
+}
+
+private type TokenReview {
+  apiVersion: String = "authentication.k8s.io/v1"
+  kind: String = "TokenReview"
+  spec: TokenSpec
+}
+
+private type TokenStatus {
+  authenticated: Bool = false
+  user: Person = Person()
+  error: String = ""
+}
+
+private type TokenAnswer {
+  status: TokenStatus = TokenStatus()
+}
+
+extend Cluster {
+  // Whether this program may do something.
+  fn can(self, q: Question) -> Bool! {
+    self.review("SelfSubjectAccessReview", "selfsubjectaccessreviews", ReviewSpec(attributes(q)))
+  }
+
+  // Whether somebody else may: for a program that answers for the cluster.
+  fn can_person(self, who: Person, q: Question) -> Bool! {
+    self.review("SubjectAccessReview", "subjectaccessreviews", ReviewSpec(attributes(q), who.username, who.groups, who.uid))
+  }
+
+  private fn review(self, kind: String, resource: String, spec: ReviewSpec) -> Bool! {
+    let text = tidy.without_nothing(json.encode(Review(kind: kind, spec: spec)))
+    let answer: ReviewAnswer = json.decode(self.ask(Ask("POST", "/apis/authorization.k8s.io/v1/{resource}", {}, text, what: "create {resource}")).body)
+    answer.status.allowed
+  }
+
+  // Who this program is for the cluster.
+  fn who_am_i(self) -> Person! {
+    let text = '{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}'
+    let answer: WhoAnswer = json.decode(self.ask(Ask("POST", "/apis/authentication.k8s.io/v1/selfsubjectreviews", {}, text, what: "create selfsubjectreviews")).body)
+    answer.status.userInfo
+  }
+
+  // Who a token belongs to: for a program that others show their tokens to.
+  // Unauthorized when it's not a good one, or not for one of `audiences`.
+  fn check_token(self, token: String, audiences: List[String]) -> Person! {
+    let text = json.encode_with_secrets(TokenReview(spec: TokenSpec(token, audiences)))
+    let answer: TokenAnswer = json.decode(self.ask(Ask("POST", "/apis/authentication.k8s.io/v1/tokenreviews", {}, text, what: "create tokenreviews")).body)
+    if not answer.status.authenticated {
+      return Unauthorized(answer.status.error ?: "the cluster doesn't know this token")
+    }
+    answer.status.user
+  }
+}
+
+private fn attributes(q: Question) -> Attributes {
+  Attributes(q.namespace, q.verb, q.group, q.resource, q.part, q.name)
+}

@@ -1,0 +1,62 @@
+# Fields with a known set of values. Kubernetes' published description has them only in its
+# sentences, so they're listed here: the enum, its values, then the fields that take it,
+# as Type.field. A line that starts with + goes on with the fields of the line before.
+PullPolicy | Always IfNotPresent Never | Container.imagePullPolicy EphemeralContainer.imagePullPolicy ImageVolumeSource.pullPolicy
+RestartPolicy | Always OnFailure Never | PodSpec.restartPolicy Container.restartPolicy EphemeralContainer.restartPolicy
+DNSPolicy | ClusterFirst ClusterFirstWithHostNet Default None | PodSpec.dnsPolicy
+PreemptionPolicy | PreemptLowerPriority Never | PodSpec.preemptionPolicy PriorityClass.preemptionPolicy
+PodPhase | Pending Running Succeeded Failed Unknown | PodStatus.phase
+PodQOSClass | Guaranteed Burstable BestEffort | PodStatus.qosClass
+ConditionStatus | True False Unknown | Condition.status PodCondition.status NodeCondition.status DeploymentCondition.status ReplicaSetCondition.status
++ DaemonSetCondition.status StatefulSetCondition.status JobCondition.status NamespaceCondition.status ReplicationControllerCondition.status
++ PersistentVolumeClaimCondition.status HorizontalPodAutoscalerCondition.status CertificateSigningRequestCondition.status PodFailurePolicyOnPodConditionsPattern.status
+Protocol | TCP UDP SCTP | ContainerPort.protocol ServicePort.protocol EndpointPort.protocol NetworkPolicyPort.protocol PortStatus.protocol
++ core.v1.EndpointPort.protocol discovery.v1.EndpointPort.protocol
+TerminationMessagePolicy | File FallbackToLogsOnError | Container.terminationMessagePolicy EphemeralContainer.terminationMessagePolicy
+URIScheme | HTTP HTTPS | HTTPGetAction.scheme
+MountPropagation | None HostToContainer Bidirectional | VolumeMount.mountPropagation
+ResizeRestart | NotRequired RestartContainer | ContainerResizePolicy.restartPolicy
+TaintEffect | NoSchedule PreferNoSchedule NoExecute | Taint.effect Toleration.effect
+TolerationOperator | Exists Equal Lt Gt | Toleration.operator
+NodeSelectorOperator | In NotIn Exists DoesNotExist Gt Lt | NodeSelectorRequirement.operator
+SelectorOperator | In NotIn Exists DoesNotExist | LabelSelectorRequirement.operator ScopedResourceSelectorRequirement.operator
+UnsatisfiableAction | DoNotSchedule ScheduleAnyway | TopologySpreadConstraint.whenUnsatisfiable
+NodeInclusion | Honor Ignore | TopologySpreadConstraint.nodeAffinityPolicy TopologySpreadConstraint.nodeTaintsPolicy
+ProfileType | RuntimeDefault Localhost Unconfined | SeccompProfile.type AppArmorProfile.type
+ProcMount | Default Unmasked | SecurityContext.procMount
+GroupChangePolicy | OnRootMismatch Always | PodSecurityContext.fsGroupChangePolicy
+SupplementalGroups | Merge Strict | PodSecurityContext.supplementalGroupsPolicy
+HostPathType | DirectoryOrCreate Directory FileOrCreate File Socket CharDevice BlockDevice | HostPathVolumeSource.type
+AccessMode | ReadWriteOnce ReadOnlyMany ReadWriteMany ReadWriteOncePod | PersistentVolumeSpec.accessModes PersistentVolumeStatus.accessModes PersistentVolumeClaimSpec.accessModes PersistentVolumeClaimStatus.accessModes
+ReclaimPolicy | Retain Delete Recycle | PersistentVolumeSpec.persistentVolumeReclaimPolicy StorageClass.reclaimPolicy
+VolumeMode | Filesystem Block | PersistentVolumeSpec.volumeMode PersistentVolumeClaimSpec.volumeMode
+VolumePhase | Pending Available Bound Released Failed | PersistentVolumeStatus.phase
+ClaimPhase | Pending Bound Lost | PersistentVolumeClaimStatus.phase
+BindingMode | Immediate WaitForFirstConsumer | StorageClass.volumeBindingMode
+ServiceType | ClusterIP NodePort LoadBalancer ExternalName | ServiceSpec.type
+SessionAffinity | None ClientIP | ServiceSpec.sessionAffinity
+TrafficPolicy | Cluster Local | ServiceSpec.externalTrafficPolicy ServiceSpec.internalTrafficPolicy
+IPFamily | IPv4 IPv6 | ServiceSpec.ipFamilies
+IPFamilyPolicy | SingleStack PreferDualStack RequireDualStack | ServiceSpec.ipFamilyPolicy
+NamespacePhase | Active Terminating | NamespaceStatus.phase
+NodeAddressType | Hostname InternalIP ExternalIP InternalDNS ExternalDNS | NodeAddress.type
+EventType | Normal Warning | Event.type
+LimitType | Pod Container PersistentVolumeClaim | LimitRangeItem.type
+QuotaScope | Terminating NotTerminating BestEffort NotBestEffort PriorityClass CrossNamespacePodAffinity VolumeAttributesClass | ResourceQuotaSpec.scopes ScopedResourceSelectorRequirement.scopeName
+DeploymentStrategyType | RollingUpdate Recreate | DeploymentStrategy.type
+UpdateStrategyType | RollingUpdate OnDelete | StatefulSetUpdateStrategy.type DaemonSetUpdateStrategy.type
+PodManagement | OrderedReady Parallel | StatefulSetSpec.podManagementPolicy
+ClaimRetention | Retain Delete | StatefulSetPersistentVolumeClaimRetentionPolicy.whenDeleted StatefulSetPersistentVolumeClaimRetentionPolicy.whenScaled
+ConcurrencyPolicy | Allow Forbid Replace | CronJobSpec.concurrencyPolicy
+CompletionMode | NonIndexed Indexed | JobSpec.completionMode
+PodReplacement | TerminatingOrFailed Failed | JobSpec.podReplacementPolicy
+FailureAction | FailJob FailIndex Ignore Count | PodFailurePolicyRule.action
+ExitCodeOperator | In NotIn | PodFailurePolicyOnExitCodesRequirement.operator
+MetricSource | Resource Pods Object External ContainerResource | MetricSpec.type MetricStatus.type
+MetricTargetType | Utilization Value AverageValue | MetricTarget.type
+ScalingSelect | Max Min Disabled | HPAScalingRules.selectPolicy
+ScalingPolicyType | Pods Percent | HPAScalingPolicy.type
+EvictionPolicy | IfHealthyBudget AlwaysAllow | PodDisruptionBudgetSpec.unhealthyPodEvictionPolicy
+PathType | Exact Prefix ImplementationSpecific | HTTPIngressPath.pathType
+PolicyType | Ingress Egress | NetworkPolicySpec.policyTypes
+AddressType | IPv4 IPv6 FQDN | EndpointSlice.addressType

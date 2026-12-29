@@ -1,0 +1,66 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand. The names of the fields are those
+  of the manifests, and what each one means is in Kubernetes' API reference:
+  https://kubernetes.io/docs/reference/kubernetes-api/
+*/
+
+import calls.api.{Api, Resource}
+import cluster.cluster.{Cluster}
+import resources.choices
+import resources.meta_v1
+
+#[Resource(group: "scheduling.k8s.io", version: "v1", resource: "priorityclasses", namespaced: false)]
+type PriorityClass {
+  description: String? = none
+  globalDefault: Bool? = none
+  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()
+  preemptionPolicy: choices.PreemptionPolicy? = none
+  value: Int? = none
+}
+
+type WorkloadPodGroupAllDisruptionMode {
+  present: Bool? = none
+}
+
+type WorkloadPodGroupBasicSchedulingPolicy {
+  present: Bool? = none
+}
+
+type WorkloadPodGroupDisruptionMode {
+  all: WorkloadPodGroupAllDisruptionMode? = none
+  single: WorkloadPodGroupSingleDisruptionMode? = none
+}
+
+type WorkloadPodGroupGangSchedulingPolicy {
+  minCount: Int? = none
+}
+
+type WorkloadPodGroupResourceClaim {
+  name: String = ""
+  resourceClaimName: String? = none
+  resourceClaimTemplateName: String? = none
+}
+
+type WorkloadPodGroupSchedulingConstraints {
+  topology: List[WorkloadTopologyConstraint] = []
+}
+
+type WorkloadPodGroupSchedulingPolicy {
+  basic: WorkloadPodGroupBasicSchedulingPolicy? = none
+  gang: WorkloadPodGroupGangSchedulingPolicy? = none
+}
+
+type WorkloadPodGroupSingleDisruptionMode {
+  present: Bool? = none
+}
+
+type WorkloadTopologyConstraint {
+  key: String = ""
+}
+
+extend Cluster {
+  fn priority_classes(self) -> Api[PriorityClass] {
+    PriorityClass.on(self)
+  }
+}

@@ -1,0 +1,115 @@
+/*
+  tools/making/commands.bx: what tools/resources.bx does with its arguments.
+*/
+
+import fs
+import http
+import jsonvalue
+import tools.making.files
+import tools.making.spec
+
+// The release of Kubernetes whose description is read.
+let RELEASE = "v1.38.0"
+
+let HELP = """
+  Makes the types of resources/ from Kubernetes' published description of its API.
+
+    binx run tools/resources.bx list
+        Every resource that the description has, and which ones have a type here.
+
+    binx run tools/resources.bx add storage.k8s.io/v1 CSIDriver
+        One more resource: writes it down in tools/kinds.txt, and makes the files.
+
+    binx run tools/resources.bx make
+        Makes the files again, after a change to tools/kinds.txt, tools/choices.txt
+        or the release in tools/making/commands.bx.
+
+  The description is downloaded from Kubernetes' repository on GitHub the first time,
+  and kept in .cache/, which git ignores.
+  """
+
+// Where things are.
+type Places {
+  kinds: String = "tools/kinds.txt"
+  choices: String = "tools/choices.txt"
+  made: String = "resources"
+  door: String = "kubernetes.bx"
+  cache: String = ".cache"
+  address: String = "https://raw.githubusercontent.com/kubernetes/kubernetes"
+}
+
+// What to print. Fails with what to say when something is wrong.
+fn run(args: List[String], places: Places) -> String! {
+  match args.first() ?? "help" {
+    "help" -> HELP
+    "list" -> list(places)
+    "make" -> make(places)
+    "add" -> {
+      if args.len() != 3 {
+        return Invalid("add what? The group and version, then the kind: add batch/v1 CronJob")
+      }
+      add(places, args[1], args[2])
+    }
+    _ -> Invalid("there's no '{args[0]}'.\n\n{HELP}")
+  }
+}
+
+// ================================================================ the description
+
+private fn description(places: Places) -> spec.Spec! {
+  let path = "{places.cache}/swagger-{RELEASE}.json"
+  if not fs.exists(path) {
+    fs.make_dir(places.cache)
+    http.sink(path).get("{places.address}/{RELEASE}/api/openapi-spec/swagger.json")?.or_fail()
+  }
+  spec.read(jsonvalue.parse(fs.read(path)))
+}
+
+private fn wanted(places: Places) -> List[String]! {
+  var out: List[String] = []
+  for line in fs.read(places.kinds).split("\n") {
+    if line.trim() != "" and not line.starts_with("#") {
+      out.push(line.trim())
+    }
+  }
+  out
+}
+
+// ================================================================ the commands
+
+private fn list(places: Places) -> String! {
+  let have = wanted(places)
+  var lines: List[String] = []
+  for kind in description(places).kinds() {
+    lines.push("{have.contains(kind) ? "*" : " "} {kind}")
+  }
+  lines.sort()
+  lines.push("\nThose with a * have a type.")
+  lines.join("\n")
+}
+
+private fn add(places: Places, version: String, kind: String) -> String! {
+  let line = "{version} {kind}"
+  if wanted(places).contains(line) {
+    return Conflict("{line} has a type already")
+  }
+  if not description(places).kinds().contains(line) {
+    return NotFound("the description has no {line}: `binx run tools/resources.bx list` shows what it has")
+  }
+  let before = fs.read(places.kinds)
+  fs.write(places.kinds, "{before}{line}\n")
+  make(places) catch e {
+    fs.write(places.kinds, before)
+    return e
+  }
+}
+
+private fn make(places: Places) -> String! {
+  let made = files.make(description(places), wanted(places), fs.read(places.choices), RELEASE)
+  fs.make_dir(places.made)
+  for f in made.files {
+    fs.write("{places.made}/{f.name}.bx", f.text)
+  }
+  fs.write(places.door, files.with_exports(fs.read(places.door), made.exports))
+  "{made.files.len()} files in {places.made}/, {made.types} types. Now run `binx fmt`, and the tests."
+}
