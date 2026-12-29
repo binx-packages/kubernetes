@@ -7,7 +7,7 @@
   seen. When the cluster has forgotten that state (410 Gone), everything is listed again.
 */
 
-import calls.form.{Form, Listed}
+import calls.form.{Form, Listed, Seen}
 import calls.kind.{Kind}
 import calls.listing
 import calls.target.{Target}
@@ -57,13 +57,11 @@ type Watching {
 
 // ================================================================ lines
 
-// What is known between two pieces of an answer.
+// What is known between two changes.
 private type State {
-  // The start of a line whose end hasn't come.
-  rest: Bytes
   version: String
   // Why it's over.
-  over: Error?
+  over: Error? = none
   // Whether what is there already is still coming, one after another.
   starting: Bool
   // Whether it's the program that ended it.
@@ -102,27 +100,122 @@ private type Bookmark {
 // The mark that says that all that was there has come.
 let ALL_THERE = "k8s.io/initial-events-end"
 
-// One connection, from its start to its end. Without a version, it begins with all there
-// is.
+// What one piece of the answer holds, once it's read.
+private enum Piece[T] {
+  Read(lines: List[Line[T]])
+  // Another process is still reading it.
+  Coming(lines: Channel[List[Line[T]]])
+  Over(error: Error?)
+}
+
+/*
+  One connection, from its start to its end. Without a version, it begins with all there
+  is.
+
+  A process of its own receives, and when much comes at once, others read the JSON ahead.
+  The changes are given here, one after another in their order.
+*/
 private fn once[T](target: Target, shape: Form[T], version: String, how: Watching, give: fn(Change[T]) -> !) -> End {
-  // A closure can't change what it knows: the state waits in a channel meanwhile.
-  let kept: Channel[State] = channel(1)
-  let begin = State("".to_bytes(), version, none, version == "")
+  let pieces: Channel[Piece[T]] = channel(AHEAD)
+  let listener = spawn listen(target, shape, version, how, pieces)
+  let guard = spawn ends_with(process.current(), listener)
+  spawn close_after(listener, pieces)
+
   let first: shared.Table[String, T] = shared.table()
-  kept.send(begin)
-  let take = fn(piece: Bytes) -> ! {
-    let before = kept.receive() ?? begin
-    let after = heard(before, piece, target.kind, shape, how, first, give)
-    kept.send(after)
-    match after.over {
-      some(e) -> return e
-      none -> {}
+  var s = State(version: version, starting: version == "")
+  var more = true
+  while more {
+    let lines = match pieces.receive() ?? Over(none) {
+      Read(lines) -> lines
+      Coming(lines) -> lines.receive() ?? []
+      Over(e) -> {
+        s.over = e
+        more = false
+        []
+      }
+    }
+    for line in lines {
+      s = one_line(s, line, shape, first, give)
+      match s.over {
+        some(_) -> {
+          more = false
+          break
+        }
+        none -> {}
+      }
+    }
+  }
+  guard.stop()
+  listener.stop()
+  End(s.version, s.over, s.theirs, s.heard)
+}
+
+private fn close_after[T](listener: Process, pieces: Channel[Piece[T]]) {
+  let _ = listener.wait()
+  pieces.close()
+}
+
+// ---------------------------------------------------------------- receiving
+
+// How many pieces may be read ahead of what is given.
+let AHEAD = 8
+
+// A piece with fewer bytes than this is read at once: starting another process costs
+// more than it saves.
+let WORTH_IT = 16_384
+
+private type Rest {
+  parts: List[Bytes] = []
+  size: Int = 0
+
+  var fn add(self, piece: Bytes) {
+    if piece.len() > 0 {
+      self.parts.push(piece)
+      self.size += piece.len()
     }
   }
 
-  let path = target.watch_path() catch e {
-    return End(version, e)
+  // Joined once, whatever it came in.
+  fn whole(self) -> Bytes {
+    if self.parts.len() == 1 {
+      return self.parts[0]
+    }
+    var out: List[Byte] = []
+    for one in self.parts {
+      out.append(one)
+    }
+    out.to_bytes()
   }
+}
+
+private fn listen[T](target: Target, shape: Form[T], version: String, how: Watching, pieces: Channel[Piece[T]]) {
+  // A closure can't change what it knows: the start of a line whose end hasn't come
+  // waits in a channel meanwhile, in the pieces that it came in.
+  let kept: Channel[Rest] = channel(1)
+  kept.send(Rest())
+  let take = fn(piece: Bytes) -> ! {
+    var rest = kept.receive() ?? Rest()
+    let end = last_end(piece)
+    if end > 0 {
+      rest.add(piece.slice(0, end))
+      pieces.send(read_piece(rest.whole(), shape, target.kind))
+      rest = Rest()
+    }
+    rest.add(piece.slice(end, piece.len()))
+    let size = rest.size
+    kept.send(rest)
+    if size > how.max_change {
+      return Invalid("a change is larger than the {how.max_change} bytes allowed (max_change)")
+    }
+  }
+  let end: ! = ask(target, version, how, take)
+  pieces.send(match end {
+    ok -> Over(none)
+    err(e) -> Over(e)
+  })
+}
+
+private fn ask(target: Target, version: String, how: Watching, take: fn(Bytes) -> !) -> ! {
   var q = target.selection()
   q["watch"] = "1"
   q["allowWatchBookmarks"] = "true"
@@ -132,83 +225,103 @@ private fn once[T](target: Target, shape: Form[T], version: String, how: Watchin
     q["resourceVersionMatch"] = "NotOlderThan"
   }
   q["timeoutSeconds"] = "{how.seconds}"
-  let ask = Ask(path: path, query: q, accept: target.accept(false), what: target.what("watch", ""), give: take, quiet_ms: how.seconds * 1_000 + how.patience_ms)
-  let failed: Error? = match target.cluster.ask(ask) {
-    ok(_) -> none
-    err(e) -> e
+  let path = target.watch_path()
+  let _ = target.cluster.ask(Ask(path: path, query: q, accept: target.accept(false), what: target.what("watch", ""), give: take, quiet_ms: how.seconds * 1_000 + how.patience_ms))
+}
+
+// Where the last whole line ends: 0 when there's none.
+private fn last_end(data: Bytes) -> Int {
+  var at = data.len()
+  while at > 0 and data.byte(at - 1) != 10 {
+    at -= 1
   }
-  ended(kept.receive() ?? begin, failed)
+  at
 }
 
-private fn ended(s: State, failed: Error?) -> End {
-  End(s.version, match s.over {
-    some(e) -> e
-    none -> failed
-  }, s.theirs, s.heard)
+private fn read_piece[T](data: Bytes, shape: Form[T], kind: Kind) -> Piece[T] {
+  if data.len() < WORTH_IT {
+    return Read(read_lines(data, shape, kind))
+  }
+  let lines: Channel[List[Line[T]]] = channel(1)
+  spawn read_ahead(data, shape, kind, lines)
+  Coming(lines)
 }
 
-// The state after one more piece, with its whole lines given.
-private fn heard[T](before: State, piece: Bytes, kind: Kind, shape: Form[T], how: Watching, first: shared.Table[String, T], give: fn(Change[T]) -> !) -> State {
-  var s = before
-  let data = s.rest.len() == 0 ? piece : s.rest + piece
-  let line_end = "\n".to_bytes()
-  var from = 0
-  var end = data.find(line_end) ?? -1
-  while end >= 0 {
-    if end > from {
-      s = one_line(s, data.slice(from, end).to_string_lossy(), kind, shape, first, give)
-      match s.over {
-        some(_) -> return s
-        none -> {}
-      }
+private fn read_ahead[T](data: Bytes, shape: Form[T], kind: Kind, lines: Channel[List[Line[T]]]) {
+  lines.send(read_lines(data, shape, kind))
+}
+
+// ---------------------------------------------------------------- what a line says
+
+private enum Line[T] {
+  Says(seen: Seen[T])
+  // Nothing happened, up to this state.
+  Reached(version: String, all_there: Bool)
+  Ends(error: Error)
+  // A kind of news that this version doesn't know.
+  Unknown
+}
+
+private fn read_lines[T](data: Bytes, shape: Form[T], kind: Kind) -> List[Line[T]] {
+  var out: List[Line[T]] = []
+  for line in data.to_string_lossy().split("\n") {
+    if line != "" {
+      out.push(read_line(line, shape, kind))
     }
-    from = end + 1
-    end = data.find(line_end, from) ?? -1
   }
-  s.rest = data.slice(from, data.len())
-  if s.rest.len() > how.max_change {
-    s.over = Invalid("a change is larger than the {how.max_change} bytes allowed (max_change)")
-  }
-  s
+  out
 }
 
-private fn one_line[T](before: State, line: String, kind: Kind, shape: Form[T], first: shared.Table[String, T], give: fn(Change[T]) -> !) -> State {
-  var s = before
+private fn read_line[T](line: String, shape: Form[T], kind: Kind) -> Line[T] {
   match type_of(line) {
-    "ADDED", "MODIFIED", "DELETED" -> {}
-    "BOOKMARK" -> {
-      // Nothing happened, up to this state.
-      let mark: Bookmark = json.decode(line) ?? Bookmark()
-      if s.starting {
-        if not mark.object.metadata.annotations.has(ALL_THERE) {
-          return s
-        }
-        s.starting = false
-        s.version = mark.object.metadata.resourceVersion
-        return told(s, Everything(all_of(first)), give)
+    "ADDED", "MODIFIED", "DELETED" -> {
+      let seen: Seen[T]! = form.read_seen(shape, line, kind)
+      match seen {
+        ok(v) -> Says(v)
+        err(e) -> Ends(e)
       }
-      s.version = mark.object.metadata.resourceVersion ?: s.version
-      return s
     }
-    "ERROR" -> {
-      s.over = answers.failure_in_event(line, "the watch ended")
-      return s
+    "BOOKMARK" -> {
+      let mark: Bookmark = json.decode(line) ?? Bookmark()
+      Reached(mark.object.metadata.resourceVersion, mark.object.metadata.annotations.has(ALL_THERE))
     }
-    // A kind of news that this version doesn't know.
-    _ -> return s
+    "ERROR" -> Ends(answers.failure_in_event(line, "the watch ended"))
+    _ -> Unknown
   }
-  let seen = form.read_seen(shape, line, kind) catch e {
-    s.over = e
-    return s
+}
+
+// ---------------------------------------------------------------- what it changes
+
+private fn one_line[T](before: State, line: Line[T], shape: Form[T], first: shared.Table[String, T], give: fn(Change[T]) -> !) -> State {
+  var s = before
+  match line {
+    Says(seen) -> {
+      let meta = shape.meta(seen.object)
+      if s.starting {
+        // Kept until all have come: a connection that's lost before that starts again.
+        first.put("{meta.namespace}/{meta.name}", seen.object)
+        return s
+      }
+      s.version = meta.resourceVersion ?: s.version
+      told(s, seen.type == "DELETED" ? Deleted(seen.object) : Applied(seen.object), give)
+    }
+    Reached(version, all_there) -> {
+      if s.starting and not all_there {
+        return s
+      }
+      s.version = version ?: s.version
+      if not s.starting {
+        return s
+      }
+      s.starting = false
+      told(s, Everything(all_of(first)), give)
+    }
+    Ends(e) -> {
+      s.over = e
+      s
+    }
+    Unknown -> s
   }
-  let meta = shape.meta(seen.object)
-  if s.starting {
-    // Kept until all have come: a connection that's lost before that starts again.
-    first.put("{meta.namespace}/{meta.name}", seen.object)
-    return s
-  }
-  s.version = meta.resourceVersion ?: s.version
-  told(s, seen.type == "DELETED" ? Deleted(seen.object) : Applied(seen.object), give)
 }
 
 // In the order of their names, as a list gives them.

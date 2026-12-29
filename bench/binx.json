@@ -2,5 +2,12 @@
   "name": "kubernetes_bench",
   "dependencies": {
     "kubernetes": ".."
+  },
+  "permissions": {
+    "kubernetes": [
+      "network",
+      "files",
+      "environment"
+    ]
   }
 }

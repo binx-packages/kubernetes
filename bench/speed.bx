@@ -3,7 +3,6 @@
   what|who|milliseconds|answer; run.sh puts them together.
 */
 
-import kubernetes
 import kubernetes.{ConfigMap, Keeping, News, Pod}
 import os
 import shared

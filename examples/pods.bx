@@ -4,7 +4,6 @@
     binx run pods.bx            with ~/.kube/config, KUBECONFIG, or inside of a pod
 */
 
-import kubernetes
 import kubernetes.{Change, Pod}
 
 fn line(what: String, p: Pod) {

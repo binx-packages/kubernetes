@@ -7,7 +7,6 @@
 */
 
 import command
-import kubernetes
 import kubernetes.{Finding, Plugin}
 
 let ALLOWED = ["aws", "gke-gcloud-auth-plugin", "kubelogin"]

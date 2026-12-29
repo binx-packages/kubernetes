@@ -245,6 +245,31 @@ fn test_lines_that_come_in_pieces() -> ! {
   assert_eq(heard([one.slice(0, 20), one.slice(20, one.len()) + "\n" + line("DELETED", "b", 7)], quick()), ["+a", "-b", "at 7"])
 }
 
+fn test_many_lines_at_once_stay_in_order() -> ! {
+  var text = ""
+  var wanted: List[String] = []
+  for i in 0..500 {
+    text = text + line(i % 3 == 0 ? "DELETED" : "MODIFIED", "p{i}-{"x".repeat(200)}", i + 6)
+    wanted.push("{i % 3 == 0 ? "-" : "+"}p{i}-{"x".repeat(200)}")
+  }
+  wanted.push("at 505")
+  assert_eq(heard([text], quick()), wanted)
+}
+
+fn test_a_long_line_in_many_pieces_is_joined_once() {
+  // 16 MB in pieces of 4 KB: joining and searching all of it for each piece would take
+  // minutes.
+  let piece = "x".repeat(4_096).to_bytes()
+  var rest = stream.Rest()
+  let start = time.now_ms()
+  for _ in 0..4_096 {
+    assert_eq(stream.last_end(piece), 0)
+    rest.add(piece)
+  }
+  assert_eq(rest.whole().len(), 16_777_216)
+  assert(time.now_ms() - start < 5_000)
+}
+
 fn test_marks_and_news_that_nobody_knows() -> ! {
   assert_eq(heard([line("BOOKMARK", "", 9), line("PARADE", "x", 10), "\{\"type\":\"BOOKMARK\"\}\n", "nonsense\n"], quick()), ["at 9"])
   assert_eq(heard(["\{ \"type\": \"MODIFIED\", \"object\": \{\"metadata\": \{\"name\": \"a\"\}\}\}\n"], quick()), ["+a", "at 5"])

@@ -9,7 +9,6 @@
   `run()`, which goes on until the program is stopped.
 */
 
-import kubernetes
 import kubernetes.{Api, Cluster, ConfigMap, Described, Next, ObjectMeta, Pretending, Resource, Rule}
 import time
 

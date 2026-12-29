@@ -9,7 +9,6 @@
 */
 
 import http
-import kubernetes
 import kubernetes.{Admission, Cluster, Pod, Verdict}
 
 fn decide(asked: Admission[Pod]) -> Verdict[Pod]! {
@@ -18,8 +17,9 @@ fn decide(asked: Admission[Pod]) -> Verdict[Pod]! {
     none -> return kubernetes.Allow
   }
   for c in pod.spec.containers {
-    if not c.image.contains(":") or c.image.ends_with(":latest") {
-      return kubernetes.Deny("{c.name}: say which version of {c.image}")
+    let image = c.image ?? ""
+    if not image.contains(":") or image.ends_with(":latest") {
+      return kubernetes.Deny("{c.name}: say which version of {image}")
     }
   }
   if pod.metadata.labels.has("team") {

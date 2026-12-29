@@ -7,7 +7,6 @@
   For your own cluster, take `kubernetes.connect()` instead of the pretend one.
 */
 
-import kubernetes
 import kubernetes.{Deployment}
 
 let SHOP = "
@@ -48,7 +47,7 @@ fn main() -> ! {
     next.spec.template.spec.containers[0].image = "registry.example.com/orders:1.5.0"
     next
   })
-  print("{after.metadata.name}: {after.spec.replicas ?? 0} copies of {after.spec.template.spec.containers[0].image}")
+  print("{after.metadata.name}: {after.spec.replicas ?? 0} copies of {after.spec.template.spec.containers[0].image ?? "nothing"}")
 
   // One that isn't there says so.
   let tea = cluster.config_maps().find("tea")
