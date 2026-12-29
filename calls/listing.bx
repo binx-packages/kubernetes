@@ -36,7 +36,9 @@ fn everything[T](target: Target, shape: Form[T]) -> Listed[T]! {
   let got: Listed[T]! = joined(target, shape)
   got catch e {
     if answers.reason_of(e) == "Expired" and target.page > 0 {
-      return page(target, shape, 0, "")
+      let whole = page(target, shape, 0, "")
+      not_too_many(target, whole.items.len())
+      return whole
     }
     return e
   }
@@ -44,6 +46,7 @@ fn everything[T](target: Target, shape: Form[T]) -> Listed[T]! {
 
 private fn joined[T](target: Target, shape: Form[T]) -> Listed[T]! {
   var out = page(target, shape, target.page, "")
+  not_too_many(target, out.items.len())
   while out.metadata.continue != "" {
     let token = out.metadata.continue
     let more = page(target, shape, target.page, token)
@@ -52,9 +55,13 @@ private fn joined[T](target: Target, shape: Form[T]) -> Listed[T]! {
     }
     out.metadata.continue = more.metadata.continue
     out.items.append(more.items)
-    if out.items.len() > target.most {
-      return Invalid("there are more than {target.most} {target.kind.resource}: raise the limit with at_most, or take them page by page")
-    }
+    not_too_many(target, out.items.len())
   }
   out
+}
+
+private fn not_too_many(target: Target, count: Int) -> ! {
+  if count > target.most {
+    return Invalid("there are more than {target.most} {target.kind.resource}: raise the limit with at_most, or take them page by page")
+  }
 }

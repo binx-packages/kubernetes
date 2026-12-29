@@ -145,6 +145,30 @@ fn test_what_a_server_says_about_the_end() -> ! {
   }
 }
 
+fn test_a_command_that_writes_while_it_reads() -> ! {
+  // Much more than what waits on the way: neither side may wait for the other.
+  let c = helping.answering(talking(["v5.channel.k8s.io"], fn(ws: websocket.Socket) -> ! {
+    while true {
+      match ws.receive()? {
+        some(Binary(data)) -> {
+          if data.byte(0) == 255 {
+            ws.send_bytes("\u{3}\{\"status\":\"Success\"\}".to_bytes())
+            return
+          }
+          var out: List[Byte] = [1]
+          out.append(data.slice(1, data.len()))
+          ws.send_bytes(out.to_bytes())
+        }
+        _ -> return
+      }
+    }
+  }))
+  let much = "0123456789abcdef".repeat(1_500_000)
+  let r = c.pods().exec_with("a", Command(["cat"], input: much, timeout_ms: 8_000, max_output: 50_000_000))
+  assert_eq(r.code, 0)
+  assert(r.output == much)
+}
+
 fn test_a_command_that_never_ends_or_is_cut_off() -> ! {
   let slow = helping.answering(talking(["v5.channel.k8s.io"], fn(ws: websocket.Socket) -> ! {
     let _ = ws.receive()

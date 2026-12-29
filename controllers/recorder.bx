@@ -52,9 +52,8 @@ type Recorder {
       none -> {}
     }
 
-    let name = "{about.name ?? "event"}.{crypto.random_bytes(8).hex()}"
     let made = events.create(Event(
-      metadata: ObjectMeta(name: name, namespace: place),
+      metadata: ObjectMeta(name: event_name(about.name ?? ""), namespace: place),
       involvedObject: about,
       type: type_,
       reason: reason,
@@ -67,6 +66,20 @@ type Recorder {
     ))
     self.told.put_for(key, Told(made.metadata.name, place, 1), 600_000)
   }
+}
+
+// The name of what it's about, and something by chance. Some have names that an event
+// can't have: "system:node".
+private fn event_name(about: String) -> String {
+  let chance = crypto.random_bytes(8).hex()
+  let first = about.len() == 0 ? 0 : about.byte(0)
+  var fits = about.len() <= 236 and first != 45 and first != 46
+  for i in 0..about.len() {
+    let b = about.byte(i)
+    let letter = b >= 97 and b <= 122 or b >= 48 and b <= 57
+    fits = fits and (letter or b == 45 or b == 46)
+  }
+  fits and first != 0 ? "{about}.{chance}" : "event.{chance}"
 }
 
 private fn whole_seconds(t: time.Time) -> String {

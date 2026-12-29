@@ -101,9 +101,7 @@ type Session {
   // Says that there's nothing more to read. Clusters before 1.30 can't be told:
   // Invalid.
   fn end_input(self) -> ! {
-    if self.socket.protocol != "v5.channel.k8s.io" {
-      return Invalid("this cluster can't be told that the input ends: it needs Kubernetes 1.30")
-    }
+    can_end_input(self)
     let _ = self.put(255, "\0".to_bytes())
   }
 
@@ -229,10 +227,29 @@ private fn work(s: Session, input: String, most: Int, ended: Channel[CommandResu
   ended.send(done)
 }
 
+private fn can_end_input(s: Session) -> ! {
+  if s.socket.protocol != "v5.channel.k8s.io" {
+    return Invalid("this cluster can't be told that the input ends: it needs Kubernetes 1.30")
+  }
+}
+
+// Ends with the session, at the latest.
+private fn feed(s: Session, input: String) {
+  let _: ! = give_all(s, input)
+}
+
+private fn give_all(s: Session, input: String) -> ! {
+  s.write(input)
+  s.end_input()
+}
+
 private fn finish(s: Session, input: String, most: Int) -> CommandResult! {
   if input != "" {
-    s.write(input)
-    s.end_input()
+    can_end_input(s)
+
+    // Apart from the reading: a command that writes while it reads would wait for us,
+    // and we for it.
+    spawn feed(s, input)
   }
   var out: List[Byte] = []
   var bad: List[Byte] = []

@@ -234,3 +234,13 @@ fn test_events_are_told_and_counted() -> ! {
   assert_eq(why(r.tell(about, "Normal", "Opened", "The shop is open")), "no events")
   assert_eq(why(r.tell(about, "Normal", "Closed", "Good night")), "no events")
 }
+
+fn test_an_event_has_a_name_that_a_cluster_takes() {
+  assert(recorder.event_name("menu").starts_with("menu."))
+  assert_eq(recorder.event_name("menu").len(), 21)
+
+  // A role's name, one that is very long, and none at all.
+  for name in ["system:node", "Menu", "-menu", "a".repeat(240), ""] {
+    assert(recorder.event_name(name).starts_with("event."))
+  }
+}

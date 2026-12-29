@@ -115,6 +115,11 @@ fn test_a_list_in_pages() -> ! {
     assert_eq(seen.receive(), "p{i}")
   }
   assert_eq(why(pods.page_size(2).at_most(4).list()), "there are more than 4 pods: raise the limit with at_most, or take them page by page")
+
+  // Also when they all come in the first page, or without pages.
+  assert(why(pods.at_most(4).list()).starts_with("there are more than 4 pods"))
+  assert(why(pods.page_size(0).at_most(4).list()).starts_with("there are more than 4 pods"))
+  assert_eq(pods.at_most(7).list().len(), 7)
   let state = pods.listed()?.metadata.resourceVersion
   assert((state.to_int() ?? 0) > 0)
   assert_eq(pods.at_version("0").list().len(), 7)

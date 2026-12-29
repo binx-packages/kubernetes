@@ -126,7 +126,7 @@ cluster.deployments().change("orders", fn(d: Deployment) -> Deployment! {
 | Method | What it does |
 |---|---|
 | `create(value)` | A new one. `Conflict` when it's there. |
-| `change(name, how)` | Reads it, calls `how`, and sends only what is different. When somebody else was quicker it starts again. **Prefer this one**: fields that this package doesn't know stay as they are. |
+| `change(name, how)` | Reads it, calls `how`, and sends only what is different. When somebody else was quicker it starts again. **Prefer this one**: fields that this package doesn't know stay as they are (but for those inside a list that changed: a list is sent whole). |
 | `create_or_change(start, how)` | The same, and makes it first when it isn't there. |
 | `apply(value)` | Server-side apply: these fields are yours. `as_manager("orders")` says who you are, `force()` takes fields from another. |
 | `replace(value)` | All of it, as it was read before: `Conflict` when it changed since. Fields that this package doesn't know are lost. |

@@ -216,7 +216,8 @@ type Api[T] {
   /*
     Changes one: reads it, gives it to `how`, and sends only what is different. Once
     more from the start when somebody else was quicker. Fields that this package
-    doesn't know stay as they are. Nothing is sent when nothing changed.
+    doesn't know stay as they are, but for those in a list that changed: a list is sent
+    whole. Nothing is sent when nothing changed.
   */
   fn change(self, name: String, how: fn(T) -> T!) -> T! {
     let policy = retry.exponential(20).tries(10).longest(1_000).on([retry.Conflict])
