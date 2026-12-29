@@ -380,7 +380,7 @@ The same work against the same pretend API server (written in Go without any Kub
 
 Rust is kube 5.3.0 with kube-runtime and k8s-openapi 0.29.0 (Rust 1.100.1, LTO); Go is client-go 0.38.0 (Go 1.27.0), without its limit of requests in a second and with the 25 open connections that it keeps with TLS. A pod is 4 KB of JSON; the changes are to 1,000 of them, kept up to date in a store, a reflector and an informer. All gave the same answers.
 
-- **Faster than Go in every line**, four to five times for the list and the changes. Against a real cluster Go can ask for protobuf instead of JSON, which is lighter; that wasn't measured.
+- **Faster than Go in every line**: about four times for the list, five times for the changes, and by a third for small calls. Against a real cluster Go can ask for protobuf instead of JSON, which is lighter; that wasn't measured.
 - **Faster than Rust** by a third for small calls one after another.
 - **As fast as Rust, or a little slower**, in the rest: the best runs are within a few percent, the middle ones up to a fifth behind. A long list and a busy watch are read by several cores here and by one in Rust, so this package uses more of the processor for the same time, and falls behind on a machine that's busy with something else.
 
