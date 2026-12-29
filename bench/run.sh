@@ -26,6 +26,14 @@ exec 9> "$dir/open"
 until [ -s "$dir/port" ]; do sleep 0.1; done
 address="http://127.0.0.1:$(cat "$dir/port")"
 
+# Building made the machine busy: up to three minutes for it to calm down.
+python3 - <<'P'
+import os, time
+end = time.time() + 180
+while os.getloadavg()[0] > 3 and time.time() < end:
+    time.sleep(3)
+P
+
 uptime
 turn=0
 while [ $turn -lt "${TURNS:-7}" ]; do

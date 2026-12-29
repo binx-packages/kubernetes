@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -30,8 +31,10 @@ func must(err error) {
 func main() {
 	ctx := context.Background()
 
-	// Without its own limit of requests in a second, which would be all that's measured.
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: os.Args[1], QPS: -1})
+	// Without its own limit of requests in a second, which would be all that's measured,
+	// and with the 25 connections kept open that client-go has with TLS: for plain HTTP it
+	// takes Go's default, which keeps 2 and opens thousands here.
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: os.Args[1], QPS: -1, Transport: &http.Transport{MaxIdleConnsPerHost: 25}})
 	must(err)
 	maps := client.CoreV1().ConfigMaps("default")
 	get := func() int64 {

@@ -75,9 +75,9 @@ type End {
   version: String
   error: Error?
   // The program's own failure, not the cluster's.
-  theirs: Bool = false
+  theirs: Bool
   // How many changes came.
-  heard: Int = 0
+  heard: Int
 }
 
 private type JustType {
@@ -389,7 +389,7 @@ fn follow[T](target: Target, shape: Form[T], how: Watching, give: fn(Change[T]) 
 
     let since = time.now_ms()
     let end = once(target, shape, version, how, give)
-    let refused = version == "" and is_invalid(end.error)
+    let refused = streamed and version == "" and not end.theirs and is_invalid(end.error)
     version = end.version
     if refused {
       // An older cluster doesn't know that way.

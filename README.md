@@ -19,6 +19,7 @@ fn main() -> ! {
 
 ## Contents
 
+- [Installing](#installing)
 - [Finding the cluster](#finding-the-cluster)
 - [Resources](#resources)
 - [Changing things](#changing-things)
@@ -36,6 +37,13 @@ fn main() -> ! {
 - [Limits](#limits)
 - [Speed](#speed)
 - [Tests](#tests)
+
+## Installing
+
+```
+binx add github.com/binx-packages/kubernetes
+binx allow kubernetes          # the network, files (kubeconfig) and the environment
+```
 
 ## Finding the cluster
 
@@ -301,7 +309,7 @@ Each gives another cluster value; copies are cheap, and every process of a progr
 ```
 fn test_the_shop() -> ! {
   let there = kubernetes.pretend()
-  there.set("{apiVersion: v1, kind: Pod, metadata: {name: web}, status: {phase: Running}}")
+  there.set('{apiVersion: v1, kind: Pod, metadata: {name: web}, status: {phase: Running}}')
   assert_eq(shop.open_pods(there.cluster()), 1)
 }
 ```
@@ -337,7 +345,7 @@ Go is client-go 0.38 with controller-runtime 0.25; Rust is kube 5.3 with kube-ru
 | events | yes | yes | yes |
 | waiting for a condition | yes | yes | yes |
 | logs, exec, attach, port-forward | yes | yes | yes |
-| evict, restart, cordon, tokens of accounts | by hand | yes | yes |
+| evict, restart, cordon, tokens of accounts | in part | yes | yes |
 | definitions of your own kinds from a type | another tool | yes | yes |
 | admission, conversion | yes | yes | yes |
 | token webhook | yes | no | yes |

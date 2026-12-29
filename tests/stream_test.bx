@@ -95,7 +95,9 @@ fn test_the_first_ones_can_come_through_the_watch() -> ! {
   let _ = maps.create(map("a"))
   var how = quick()
   how.streamed = true
+  there.fail(403, "Forbidden", "not yet", 1, 0)
   let w = maps.watch_with(how)
+  assert_eq(next(w), "! not yet")
   assert_eq(next(w), "all a b")
   let _ = maps.create(map("c"))
   assert_eq(next(w), "+c")
@@ -125,6 +127,20 @@ fn test_a_cluster_that_cannot_stream_the_first_ones_is_asked_for_a_list() -> ! {
   let w = c.config_maps().watch_with(how)
   assert_eq(next(w), "all a")
   assert_eq(next(w), "+b")
+}
+
+fn test_a_cluster_that_refuses_every_watch_is_not_asked_in_a_hurry() -> ! {
+  // Its lists don't say which state they are, either.
+  let count = shared.number(0)
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    let _ = count.add(1)
+    req.query_string.contains("watch=1") ? helping.refusal(422, "Invalid", "no") : helping.json(200, '{"items":[]}')
+  })
+  let w = c.config_maps().watch_with(Watching(first_pause_ms: 200, longest_pause_ms: 5_000))
+  assert_eq(next(w), "all ")
+  assert_eq(next(w), "! no")
+  time.sleep(500)
+  assert(count.get() < 12)
 }
 
 fn test_first_ones_that_are_cut_off_start_again() -> ! {
