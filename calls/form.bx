@@ -121,11 +121,9 @@ private fn in_parts[T](form: Form[T], text: String, kind: Kind, cores: Int) -> L
   }
   var parts: Map[Int, List[T]] = {}
   for _ in 0..cuts.len() - 1 {
-    match done.receive() {
-      some(p) -> match p.items {
-        some(list) -> parts[p.number] = list
-        none -> return none
-      }
+    let p = done.receive() ?? Part(-1, none)
+    match p.items {
+      some(list) -> parts[p.number] = list
       none -> return none
     }
   }

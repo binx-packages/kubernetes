@@ -168,6 +168,47 @@ fn test_what_it_owns_counts_too() -> ! {
   r.stop()
 }
 
+fn test_controllers_that_share_their_stores() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  there.set("\{apiVersion: apps/v1, kind: Deployment, metadata: \{name: shop\}, spec: \{replicas: 1\}\}")
+  let shop = c.deployments().get("shop")
+  let shops = c.deployments().store()
+  let pods = c.pods().store()
+  let maps = c.config_maps().store()
+  let heard: Channel[String] = channel()
+  let make = fn(name: String) -> controller.Controller[Deployment] {
+    controller(c.deployments(), fn(_d: Deployment) -> Next! {
+      heard.send(name)
+      controller.Done
+    }).reading(shops).owns_from(pods).watches_from(maps, fn(_m: ConfigMap) => ["default/shop"]).with(quick())
+  }
+  let one = make("one").start()
+  assert_eq(hears(heard), "one")
+  let two = make("two").start()
+  assert_eq(hears(heard), "two")
+  one.stop()
+  let _ = c.pods().create(child("shop-1", c.deployments().owner(shop)))
+  assert_eq(hears(heard), "two")
+  let _ = idle(two)
+  let _ = c.config_maps().create(map("m"))
+  assert_eq(hears(heard), "two")
+  let _ = idle(two)
+  two.stop()
+
+  // The stores are the program's: they go on.
+  let _ = c.pods().create(child("shop-2", c.deployments().owner(shop)))
+  while pods.len() < 2 {
+    time.sleep(2)
+  }
+  assert(silent(heard, 20))
+  var watches = 0
+  for request in there.requests() {
+    watches += request == "WATCH /apis/apps/v1/namespaces/default/deployments" ? 1 : 0
+  }
+  assert_eq(watches, 1)
+}
+
 fn test_all_of_them_again_and_again() -> ! {
   let there = pretend.pretend()
   let maps = there.cluster().config_maps()

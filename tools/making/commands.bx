@@ -33,6 +33,7 @@ type Places {
   kinds: String = "tools/kinds.txt"
   choices: String = "tools/choices.txt"
   made: String = "resources"
+  tests: String = "tests/made"
   door: String = "kubernetes.bx"
   cache: String = ".cache"
   address: String = "https://raw.githubusercontent.com/kubernetes/kubernetes"
@@ -107,8 +108,12 @@ private fn add(places: Places, version: String, kind: String) -> String! {
 private fn make(places: Places) -> String! {
   let made = files.make(description(places), wanted(places), fs.read(places.choices), RELEASE)
   fs.make_dir(places.made)
+  fs.make_dir(places.tests)
   for f in made.files {
     fs.write("{places.made}/{f.name}.bx", f.text)
+  }
+  for f in made.tests {
+    fs.write("{places.tests}/{f.name}_test.bx", f.text)
   }
   fs.write(places.door, files.with_exports(fs.read(places.door), made.exports))
   "{made.files.len()} files in {places.made}/, {made.types} types. Now run `binx fmt`, and the tests."

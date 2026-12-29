@@ -1,0 +1,52 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.rbac_v1
+import tests.helping
+
+fn test_every_type_of_rbac_v1() -> ! {
+  helping.both_ways("AggregationRule", '{"clusterRoleSelectors":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.AggregationRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ClusterRole", '{"aggregationRule":{},"metadata":{},"rules":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.ClusterRole = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ClusterRoleBinding", '{"metadata":{},"roleRef":{},"subjects":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.ClusterRoleBinding = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PolicyRule", '{"apiGroups":["a"],"nonResourceURLs":["a"],"resourceNames":["a"],"resources":["a"],"verbs":["a"]}', fn(text: String) -> String! {
+    let v: rbac_v1.PolicyRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Role", '{"metadata":{},"rules":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.Role = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RoleBinding", '{"metadata":{},"roleRef":{},"subjects":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.RoleBinding = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RoleRef", '{"apiGroup":"a","kind":"a","name":"a"}', fn(text: String) -> String! {
+    let v: rbac_v1.RoleRef = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Subject", '{"apiGroup":"a","kind":"a","name":"a","namespace":"a"}', fn(text: String) -> String! {
+    let v: rbac_v1.Subject = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_they_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.cluster_roles().target.kind.resource, "clusterroles")
+  assert_eq(c.cluster_role_bindings().target.kind.resource, "clusterrolebindings")
+  assert_eq(c.roles().target.kind.resource, "roles")
+  assert_eq(c.role_bindings().target.kind.resource, "rolebindings")
+}

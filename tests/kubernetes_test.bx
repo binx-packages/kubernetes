@@ -1,0 +1,22 @@
+import jsonvalue
+import kubernetes.{ConfigMap, ObjectMeta}
+import tests.helping
+
+// What people import: everything comes from the one door.
+fn test_the_door() -> ! {
+  let there = kubernetes.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(ConfigMap(metadata: ObjectMeta(name: "menu"), data: {"latte": "5.25"}))
+  assert_eq(maps.get("menu")?.data["latte"], "5.25")
+  let kept = maps.store()
+  assert_eq(kept.len(), 1)
+}
+
+// What the made tests of tests/made/ rely on.
+fn test_holding() -> ! {
+  let v = fn(text: String) => jsonvalue.parse(text) ?? jsonvalue.Null
+  assert(helping.holds(v('{"a":[{"b":1,"c":2}]}'), v('{"a":[{"b":1}],"d":{}}')))
+  assert(not helping.holds(v('{"a":[]}'), v('{"a":[1]}')))
+  assert(not helping.holds(v('{"a":2}'), v('{"a":1}')))
+  assert(not helping.holds(v('{"b":1}'), v('{"a":1}')))
+}

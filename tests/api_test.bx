@@ -335,6 +335,11 @@ fn test_finalizers_and_owners() -> ! {
   pods.delete("web")
   let marked = pods.get("web")
   assert(json.encode(marked.metadata.deletionTimestamp) != "null")
+  let two = pods.add_finalizer(pods.create(pod("other", "shop")), "a.example.com/x")
+  let both = pods.add_finalizer(two, "a.example.com/y")
+  assert_eq(pods.remove_finalizer(both, "a.example.com/x")?.metadata.finalizers, ["a.example.com/y"])
+  let _ = pods.remove_finalizer(pods.get("other"), "a.example.com/y")
+  pods.delete("other")
   let _ = pods.remove_finalizer(marked, "cafe.example.com/account")
   assert(not pods.delete_if_there("web"))
 
@@ -360,6 +365,18 @@ fn test_only_the_metadata() -> ! {
   assert_eq(small.get("web")?.metadata.name, "web")
   let seen = small.wait_for("web", 2_000, fn(p: Partial) => p.metadata.name == "web")
   assert_eq(small.text(seen).contains("containers"), false)
+
+  // Following them too.
+  let w = small.watch()
+  let _ = w.changes.receive_within(5_000)
+  let _ = pods.create(pod("api", "shop"))
+  match w.changes.receive_within(5_000) {
+    Message(change) -> match change {
+      Applied(p) -> assert_eq(p.metadata.name, "api")
+      _ -> assert(false)
+    }
+    _ -> assert(false)
+  }
 }
 
 fn test_a_kind_of_your_own() -> ! {

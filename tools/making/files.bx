@@ -16,6 +16,8 @@ type File {
 
 type Made {
   files: List[File]
+  // The tests of the types, a file for each one with types.
+  tests: List[File]
   exports: String
   types: Int
 }
@@ -35,6 +37,8 @@ type Work {
   names: Map[String, String] = {}
   // The enums that the types use, all in one file.
   enums: List[Choice] = []
+  // An example of each type as JSON, with all of its fields: for the tests.
+  samples: Map[String, String] = {}
 
   // ---------------------------------------------------------------- finding the types
 
@@ -113,6 +117,7 @@ type Work {
     let required = strings(d.get("required") ?? jsonvalue.Null)
     let fields = d.get("properties") ?? jsonvalue.Null
     var lines: List[String] = []
+    var sample: List[String] = []
     if mark != "" {
       lines.push(mark)
     }
@@ -140,6 +145,7 @@ type Work {
       if name == "Secret" and (field == "data" or field == "stringData") or name == "TokenRequestStatus" and field == "token" {
         lines.push("  #[Sensitive]")
       }
+      sample.push("\"{field}\":{self.example(kind)}")
       lines.push("  {field}: {kind}{default(kind, choice, required.contains(field) or name == "ObjectMeta" and kind == "String", field)}")
     }
     if lines.len() == (mark == "" ? 1 : 2) {
@@ -147,7 +153,31 @@ type Work {
       lines.push("  present: Bool? = none")
     }
     lines.push("\}\n")
+    self.samples[definition] = "\{{sample.join(",")}\}"
     lines.join("\n")
+  }
+
+  // Something that a field of this kind can hold, as JSON.
+  private fn example(self, kind: String) -> String {
+    if kind.starts_with("List[") {
+      return "[{self.example(kind.slice("List[".len(), kind.len() - 1))}]"
+    }
+    if kind.starts_with("Map[") {
+      return "\{\"a\":{self.example(kind.slice("Map[String, ".len(), kind.len() - 1))}\}"
+    }
+    for c in self.enums {
+      if kind == "choices.{c.name}" {
+        return "\"{c.values[0]}\""
+      }
+    }
+    match kind {
+      "String" -> "\"a\""
+      "Int" -> "7"
+      "Float" -> "0.5"
+      "Bool" -> "true"
+      "time.Time" -> "\"2026-12-17T09:00:00Z\""
+      _ -> "\{\}"
+    }
   }
 
   private var fn declare(self, c: Choice) {
@@ -363,6 +393,7 @@ fn make(description: spec.Spec, wanted: List[String], choices: String, release: 
   var names = by_file.keys()
   names.sort()
   var files: List[File] = []
+  var tests: List[File] = []
   var exports: List[String] = []
   for name in names {
     var list = by_file[name] ?? []
@@ -384,6 +415,7 @@ fn make(description: spec.Spec, wanted: List[String], choices: String, release: 
     }
     let body = types.join("\n")
     files.push(File(name, assemble(name, release, body, methods, names)))
+    tests.push(File(name, trial(work, name, release, list, roots)))
     offered.sort()
     exports.push("export resources.{name}.\{{offered.join(", ")}\}")
   }
@@ -407,7 +439,7 @@ fn make(description: spec.Spec, wanted: List[String], choices: String, release: 
   let list = "// The kinds with a type in this package.\nfn known() -> List[Kind] \{\n  [\n{kinds.join("\n")}\n  ]\n\}\n"
   files.push(File("kinds", assemble("kinds", release, "import calls.kind.\{Kind\}\n\n{list}", [], [])))
   exports.push("export resources.choices.\{{offered.join(", ")}\}")
-  Made(files, exports.join("\n"), work.names.len())
+  Made(files, tests, exports.join("\n"), work.names.len())
 }
 
 private fn mark_of(work: Work, root: spec.Root) -> String {
@@ -465,6 +497,29 @@ private fn assemble(name: String, release: String, body: String, methods: List[S
     parts.push("extend Cluster \{\n{methods.join("\n")}\}\n")
   }
   parts.join("\n")
+}
+
+// The test of the types of one file: what comes in goes out as it was.
+private fn trial(work: Work, name: String, release: String, definitions: List[String], roots: Map[String, spec.Root]) -> String {
+  var parts: List[String] = []
+  var places: List[String] = []
+  for definition in definitions {
+    let type_ = work.names[definition] ?? ""
+    let sample = work.samples[definition] ?? ""
+    match roots[definition] {
+      some(r) -> places.push("  assert_eq(c.{method_name(r.kind, r.resource)}().target.kind.resource, \"{r.resource}\")\n")
+      none -> {}
+    }
+    parts.push("  helping.both_ways(\"{type_}\", '{sample}', fn(text: String) -> String! \{\n    let v: {name}.{type_} = json.decode(text)\n    json.encode_with_secrets(v)\n  \})\n")
+  }
+  "/*\n  Made by tools/resources.bx from Kubernetes' description of its API ({release},\n  Apache-2.0, see NOTICE): don't change it by hand.\n*/\n\n{places.len() == 0 ? "" : "import cluster.cluster\n"}import json\nimport resources.{name}\nimport tests.helping\n\nfn test_every_type_of_{name}() -> ! \{\n{parts.join("")}\}\n{where_they_are(places)}"
+}
+
+private fn where_they_are(places: List[String]) -> String {
+  if places.len() == 0 {
+    return ""
+  }
+  "\nfn test_where_they_are() -> ! \{\n  let c = cluster.at(\"http://localhost\")\n{places.join("")}\}\n"
 }
 
 // ================================================================ the door

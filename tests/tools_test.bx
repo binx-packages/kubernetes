@@ -1,0 +1,160 @@
+import fs
+import jsonvalue
+import tests.helping
+import http
+import tools.making.commands.{Places}
+import tools.making.files
+import tools.making.spec
+
+// A small description, in the shape of Kubernetes' own.
+let DESCRIPTION = '{
+  "paths": {
+    "/api/v1/namespaces/{namespace}/cups": {"get": {"x-kubernetes-action": "list", "x-kubernetes-group-version-kind": {"group": "", "version": "v1", "kind": "Cup"}, "responses": {"200": {"schema": {"$ref": "#/definitions/io.k8s.api.core.v1.CupList"}}}}},
+    "/api/v1/cups": {"get": {"x-kubernetes-action": "list", "x-kubernetes-group-version-kind": {"group": "", "version": "v1", "kind": "Cup"}, "responses": {"200": {"schema": {"$ref": "#/definitions/io.k8s.api.core.v1.CupList"}}}}},
+    "/api/v1/cups/{name}": {"get": {"x-kubernetes-action": "get"}},
+    "/api/v1/nothing": {"post": {}},
+    "/apis/cafe/v1/bigShops": {"get": {"x-kubernetes-action": "list", "x-kubernetes-group-version-kind": {"group": "cafe", "version": "v1", "kind": "BigShop"}, "responses": {"200": {"schema": {"$ref": "#/definitions/io.k8s.api.cafe.v1.BigShopList"}}}}}
+  },
+  "definitions": {
+    "io.k8s.api.core.v1.Cup": {"required": ["size", "level", "full", "weight", "handle"], "properties": {
+      "apiVersion": {"type": "string"}, "kind": {"type": "string"},
+      "metadata": {"$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"},
+      "size": {"type": "string"}, "level": {"type": "integer"}, "full": {"type": "boolean"}, "weight": {"type": "number"},
+      "handle": {"$ref": "#/definitions/io.k8s.api.core.v1.Handle"},
+      "port": {"$ref": "#/definitions/io.k8s.apimachinery.pkg.util.intstr.IntOrString"},
+      "washed": {"$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.MicroTime"},
+      "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+      "parts": {"type": "array", "items": {"$ref": "#/definitions/io.k8s.api.core.v1.Handle"}},
+      "named": {"type": "object", "additionalProperties": {"$ref": "#/definitions/io.k8s.api.core.v1.Handle"}},
+      "any": {"type": "object"}, "roast": {"type": "string"}, "roasts": {"type": "array", "items": {"type": "string"}}}},
+    "io.k8s.api.core.v1.Handle": {"properties": {"port": {"$ref": "#/definitions/io.k8s.apimachinery.pkg.util.intstr.IntOrString"}, "inner": {"$ref": "#/definitions/io.k8s.api.core.v1.Handle"}}},
+    "io.k8s.api.core.v1.GRPCAction": {"properties": {"port": {"type": "integer"}}},
+    "io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta": {"properties": {"name": {"type": "string"}, "managedFields": {"type": "array", "items": {"type": "string"}}, "creationTimestamp": {"type": "string", "format": "date-time"}}},
+    "io.k8s.api.cafe.v1.BigShop": {"properties": {"metadata": {"$ref": "#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta"}, "handle": {"$ref": "#/definitions/io.k8s.api.cafe.v1.Handle"}, "probe": {"$ref": "#/definitions/io.k8s.api.core.v1.GRPCAction"}, "roast": {"type": "string"}}},
+    "io.k8s.api.cafe.v1.Handle": {"properties": {}}
+  }
+}'
+
+let CHOICES = "# How coffee is roasted.
+Roast | Dark Light | Cup.roast Cup.roasts
++ cafe.v1.BigShop.roast
+"
+
+fn why[T](got: T!) -> String {
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn places() -> Places! {
+  let root = fs.temp_dir()
+  fs.make_dir("{root}/cache")
+  fs.write("{root}/cache/swagger-{commands.RELEASE}.json", DESCRIPTION)
+  fs.write("{root}/kinds.txt", "# What people use.\nv1 Cup\n")
+  fs.write("{root}/choices.txt", CHOICES)
+  fs.write("{root}/door.bx", "// before\n{files.START}\nold\n{files.END}\n// after\n")
+  Places("{root}/kinds.txt", "{root}/choices.txt", "{root}/made", "{root}/tests", "{root}/door.bx", "{root}/cache", "http://127.0.0.1:1")
+}
+
+fn test_help_and_what_is_not_known() -> ! {
+  let p = places()
+  assert(commands.run([], p)?.contains("resources.bx add"))
+  assert(why(commands.run(["dance"], p)).starts_with("there's no 'dance'"))
+  assert(why(commands.run(["add", "v1"], p)).starts_with("add what?"))
+  assert_eq(commands.run(["help"], Places()), commands.HELP)
+}
+
+fn test_the_list() -> ! {
+  assert_eq(commands.run(["list"], places()), "  cafe/v1 BigShop\n* v1 Cup\n\nThose with a * have a type.")
+}
+
+fn test_making_the_files() -> ! {
+  let p = places()
+  assert(commands.run(["make"], p)?.starts_with("4 files in "))
+  let core = fs.read("{p.made}/core_v1.bx")
+  for line in [
+    '#[Resource(version: "v1", resource: "cups", numbers: [".port", "handle.port", "inner.port", "named.port", "parts.port"], precise: [".washed"])]',
+    "type Cup \{",
+    "  metadata: meta_v1.ObjectMeta = meta_v1.ObjectMeta()",
+    '  size: String = ""',
+    "  level: Int = 0",
+    "  full: Bool = false",
+    "  weight: Float = 0.0",
+    "  handle: Handle = Handle()",
+    "  port: String? = none",
+    "  washed: time.Time? = none",
+    "  labels: Map[String, String] = \{\}",
+    "  parts: List[Handle] = []",
+    "  named: Map[String, Handle] = \{\}",
+    "  // `any` can hold anything: read it as JSON.",
+    "  roast: choices.Roast? = none",
+    "  roasts: List[choices.Roast] = []",
+    "  fn cups(self) -> Api[Cup] \{",
+    "import resources.meta_v1",
+  ] {
+    if not core.contains(line) {
+      panic("missing: {line}\n{core}")
+    }
+  }
+  assert(not core.contains("  kind: "))
+  let tests = fs.read("{p.tests}/core_v1_test.bx")
+  assert(tests.contains("  assert_eq(c.cups().target.kind.resource, \"cups\")\n"))
+  let sample = '{"metadata":{},"size":"a","level":7,"full":true,"weight":0.5,"handle":{},"port":"a","washed":"2026-12-17T09:00:00Z","labels":{"a":"a"},"parts":[{}],"named":{"a":{}},"roast":"Dark","roasts":["Dark"]}'
+  assert(tests.contains("  helping.both_ways(\"Cup\", '{sample}', fn(text: String) -> String! \{\n    let v: core_v1.Cup = json.decode(text)\n"))
+  let meta = fs.read("{p.made}/meta_v1.bx")
+  assert(meta.contains('  name: String = ""'))
+  assert(not meta.contains("managedFields"))
+  assert(fs.read("{p.made}/choices.bx")?.contains('  RoastDark = "Dark"'))
+  assert(fs.read("{p.made}/kinds.bx")?.contains('    Kind("", "v1", "Cup", "cups", true),'))
+  assert_eq(fs.read(p.door), "// before\n{files.START}\nexport resources.core_v1.\{Cup, Handle\}\nexport resources.meta_v1.\{ObjectMeta\}\nexport resources.choices.\{Roast\}\n{files.END}\n// after\n")
+}
+
+fn test_one_more_is_a_command() -> ! {
+  let p = places()
+  assert_eq(why(commands.run(["add", "v1", "Cup"], p)), "v1 Cup has a type already")
+  assert(why(commands.run(["add", "v1", "Spoon"], p)).starts_with("the description has no v1 Spoon"))
+  assert(commands.run(["add", "cafe/v1", "BigShop"], p)?.starts_with("5 files in "))
+  assert_eq(fs.read(p.kinds), "# What people use.\nv1 Cup\ncafe/v1 BigShop\n")
+  let cafe = fs.read("{p.made}/cafe_v1.bx")
+  assert(cafe.contains('#[Resource(group: "cafe", version: "v1", resource: "bigShops", namespaced: false, numbers: ["probe.port"])]'))
+
+  // Another group has a Handle already; and one without fields says that it's there.
+  assert(cafe.contains("type CafeHandle \{\n  present: Bool? = none\n\}"))
+  assert(cafe.contains("  roast: choices.Roast? = none"))
+  assert(cafe.contains("  fn big_Shops(self)") or cafe.contains("  fn big_shops(self)"))
+  assert(fs.read("{p.made}/core_v1.bx")?.contains("type GRPCAction \{\n  port: String? = none"))
+}
+
+fn test_secrets_are_marked() -> ! {
+  let secret = DESCRIPTION.replace("Cup", "Secret").replace("\"roast\"", "\"stringData\"")
+  let made = files.make(spec.read(jsonvalue.parse(secret)), ["v1 Secret"], "", "v0")
+  assert(made.files[0].text.contains("  #[Sensitive]\n  stringData: String? = none"))
+}
+
+fn test_one_that_cannot_be_made_is_not_written_down() -> ! {
+  let p = places()
+  fs.write(p.door, "no marks")
+  assert(why(commands.run(["add", "cafe/v1", "BigShop"], p)).starts_with("the door needs the two lines"))
+  assert_eq(fs.read(p.kinds), "# What people use.\nv1 Cup\n")
+}
+
+fn test_the_description_is_downloaded_once() -> ! {
+  var p = places()
+  let server = helping.serve(fn(req: http.Request) -> http.Response {
+    req.path == "/{commands.RELEASE}/api/openapi-spec/swagger.json" ? http.text(DESCRIPTION) : helping.refusal(404, "NotFound", "nothing here")
+  })
+  p.cache = "{fs.temp_dir()}/new"
+  p.address = "http://127.0.0.1:{server}"
+  assert(commands.run(["list"], p)?.contains("* v1 Cup"))
+  p.address = "http://127.0.0.1:1"
+  assert(commands.run(["list"], p)?.contains("* v1 Cup"))
+}
+
+fn test_a_description_that_is_not_one() -> ! {
+  assert(why(spec.read(jsonvalue.parse("\{\}"))).contains("isn't Kubernetes' description"))
+  let s = spec.read(jsonvalue.parse(DESCRIPTION))
+  assert_eq(why(s.definition("Spoon")), "the description has no type Spoon")
+  assert_eq(why(files.make(s, ["v1 Spoon"], "", "v0")), "the description has no v1 Spoon, which tools/kinds.txt asks for")
+  assert(why(files.read_choices("just words")).contains("this one isn't: just words"))
+}

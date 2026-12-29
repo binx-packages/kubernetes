@@ -1,0 +1,57 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.scheduling_v1
+import tests.helping
+
+fn test_every_type_of_scheduling_v1() -> ! {
+  helping.both_ways("PriorityClass", '{"description":"a","globalDefault":true,"metadata":{},"preemptionPolicy":"PreemptLowerPriority","value":7}', fn(text: String) -> String! {
+    let v: scheduling_v1.PriorityClass = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupAllDisruptionMode", '{}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupAllDisruptionMode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupBasicSchedulingPolicy", '{}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupBasicSchedulingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupDisruptionMode", '{"all":{},"single":{}}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupDisruptionMode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupGangSchedulingPolicy", '{"minCount":7}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupGangSchedulingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupResourceClaim", '{"name":"a","resourceClaimName":"a","resourceClaimTemplateName":"a"}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupResourceClaim = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupSchedulingConstraints", '{"topology":[{}]}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupSchedulingConstraints = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupSchedulingPolicy", '{"basic":{},"gang":{}}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupSchedulingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupSingleDisruptionMode", '{}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupSingleDisruptionMode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadTopologyConstraint", '{"key":"a"}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadTopologyConstraint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_they_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.priority_classes().target.kind.resource, "priorityclasses")
+}

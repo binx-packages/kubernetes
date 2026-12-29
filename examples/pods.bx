@@ -1,0 +1,30 @@
+/*
+  pods.bx: the pods of your cluster, like `kubectl get pods -A`, and then what changes.
+
+    binx run pods.bx            with ~/.kube/config, KUBECONFIG, or inside of a pod
+*/
+
+import kubernetes
+import kubernetes.{Change, Pod}
+
+fn line(what: String, p: Pod) {
+  let phase = match p.status.phase {
+    some(phase) -> "{phase}"
+    none -> "Unknown"
+  }
+  print("{what} {p.metadata.namespace}/{p.metadata.name} {phase} on {p.spec.nodeName ?? "no node yet"}")
+}
+
+fn main() -> ! {
+  let pods = kubernetes.connect()?.pods().everywhere()
+  pods.follow(kubernetes.Watching(), fn(change: Change[Pod]) -> ! {
+    match change {
+      Everything(all) -> for p in all {
+        line(" ", p)
+      }
+      Applied(p) -> line("+", p)
+      Deleted(p) -> line("-", p)
+      Trouble(e) -> print("! {e.message}")
+    }
+  })
+}

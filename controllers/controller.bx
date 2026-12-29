@@ -45,6 +45,8 @@ type Settings {
 
 type Controller[T] {
   private api: Api[T]
+  // Read from this one instead of one of its own.
+  private kept: Store[T]? = none
   private work: fn(T) -> Next!
   private settings: Settings = Settings()
   private gone: (fn(String) -> !)? = none
@@ -77,19 +79,35 @@ type Controller[T] {
   fn watches[S](self, api: Api[S], keys: fn(S) -> List[String]) -> Controller[T] {
     var c = self
     c.others.push(fn(q: Queue, start_ms: Int, on_trouble: fn(Error)) -> (fn())! {
-      let tell = fn(news: News[S]) {
-        // Both its old owner and its new one, when that is what changed.
-        match news {
-          Added(item) -> add_all(q, keys(item))
-          Updated(before, item) -> add_all(q, joined(keys(item), keys(before)))
-          Removed(item) -> add_all(q, keys(item))
-        }
-      }
-      let store = api.store_with(Keeping(on_news: tell, on_trouble: on_trouble, start_ms: start_ms))
+      let store = api.store_with(Keeping(on_news: teller(q, keys), on_trouble: on_trouble, start_ms: start_ms))
       let stop = fn() {
         store.stop()
       }
       stop
+    })
+    c
+  }
+
+  /*
+    The same three from stores that the program has already, so that several controllers
+    share one copy and one watch. A store has to have the namespaces that the controller
+    looks at, and its owner stops it.
+  */
+  fn reading(self, store: Store[T]) -> Controller[T] {
+    var c = self
+    c.kept = store
+    c
+  }
+
+  fn owns_from[S](self, store: Store[S]) -> Controller[T] {
+    let kind = self.api.target.kind
+    self.watches_from(store, fn(item: S) => owners(store.meta(item), kind))
+  }
+
+  fn watches_from[S](self, store: Store[S], keys: fn(S) -> List[String]) -> Controller[T] {
+    var c = self
+    c.others.push(fn(q: Queue, _start_ms: Int, _on_trouble: fn(Error)) -> (fn())! {
+      store.listen(teller(q, keys))
     })
     c
   }
@@ -138,7 +156,6 @@ type Controller[T] {
     for w in running.workers {
       let _ = w.wait()
     }
-    running.stop()
   }
 
   // Starts it, once the copy in memory is there. It ends with `stop`, or with the
@@ -148,10 +165,12 @@ type Controller[T] {
     let q = queue.start(Line(s.first_pause_ms, s.longest_pause_ms))
     let of = self.api.form.meta
     let wanted = self.wanted
+    let started = shared.number(0)
     let tell = fn(news: News[T]) {
       match news {
         Added(item) -> if is_wanted(wanted, none, item) {
-          q.add(key_of(of(item)))
+          let key = key_of(of(item))
+          started.get() == 0 ? q.add_calmly(key) : q.add(key)
         }
         Updated(before, item) -> if is_wanted(wanted, before, item) {
           q.add(key_of(of(item)))
@@ -165,14 +184,26 @@ type Controller[T] {
     }
 
     // What it looks at first: a worker finds everything there.
-    let store = self.api.store_with(Keeping(on_news: tell, on_trouble: on_trouble, start_ms: s.start_ms)) catch e {
-      q.mail.send(queue.Over)
-      return e
-    }
     var stops: List[fn()] = []
+    let store = match self.kept {
+      some(shared_one) -> {
+        stops.push(shared_one.listen(tell))
+        shared_one
+      }
+      none -> {
+        let own = self.api.store_with(Keeping(on_news: tell, on_trouble: on_trouble, start_ms: s.start_ms)) catch e {
+          q.mail.send(queue.Over)
+          return e
+        }
+        stops.push(fn() {
+          own.stop()
+        })
+        own
+      }
+    }
+    let _ = started.set(1)
     for other in self.others {
       let stop = other(q, s.start_ms, on_trouble) catch e {
-        store.stop()
         for one in stops {
           one()
         }
@@ -274,6 +305,18 @@ private fn add_all(q: Queue, keys: List[String]) {
   }
 }
 
+// Turns news about something else into the names to look at.
+private fn teller[S](q: Queue, keys: fn(S) -> List[String]) -> fn(News[S]) {
+  fn(news: News[S]) {
+    // Both its old owner and its new one, when that is what changed.
+    match news {
+      Added(item) -> add_all(q, keys(item))
+      Updated(before, item) -> add_all(q, joined(keys(item), keys(before)))
+      Removed(item) -> add_all(q, keys(item))
+    }
+  }
+}
+
 // Each once: a name that's added twice may be looked at twice.
 private fn joined(keys: List[String], more: List[String]) -> List[String] {
   var out = keys
@@ -300,7 +343,9 @@ private fn owners(meta: ObjectMeta, kind: Kind) -> List[String] {
 private fn all_again[T](store: Store[T], q: Queue, every_ms: Int) {
   while every_ms > 0 {
     time.sleep(every_ms)
-    add_all(q, store.keys())
+    for key in store.keys() {
+      q.add_calmly(key)
+    }
   }
 }
 
@@ -338,7 +383,6 @@ type Running[T] {
     for stop in self.stops {
       stop()
     }
-    self.store.stop()
     self.clock.stop()
     for w in self.workers {
       w.stop()
@@ -361,5 +405,5 @@ private fn stop_with[T](owner: Process, r: Running[T]) {
     kubernetes.controller(cluster.deployments().everywhere(), look).run()
 */
 fn controller[T](api: Api[T], work: fn(T) -> Next!) -> Controller[T] {
-  Controller(api, work)
+  Controller(api: api, work: work)
 }

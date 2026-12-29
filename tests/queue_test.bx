@@ -90,6 +90,27 @@ fn test_each_failure_waits_longer() {
   assert_eq(line.later["a"], 100)
 }
 
+fn test_what_can_wait_goes_last() {
+  var line = Line()
+  for key in ["a", "b", "c", "b"] {
+    line.add_calmly(key)
+  }
+  line.add("x")
+  line.add("b")
+  line.add_calmly("b")
+  assert_eq(line.waits(), 4)
+  assert_eq(drain(line), ["x", "b", "a", "c"])
+  let _ = line.next()
+  line.add_calmly("x")
+  assert_eq(line.waits(), 3)
+}
+
+fn test_a_queue_that_has_ended_has_nothing() {
+  let q = queue.start(Line())
+  q.mail.send(queue.Over)
+  assert_eq(q.counts_within(10), Counts())
+}
+
 fn test_the_process_that_keeps_it() {
   let q = queue.start(Line(1, 1))
   let mine: Channel[String] = channel(1)
@@ -98,8 +119,11 @@ fn test_the_process_that_keeps_it() {
   q.lost("a")
   assert_eq(q.next(mine), "a")
   q.went("a", -1)
+  q.add_calmly("c")
+  assert_eq(q.next(mine), "c")
+  q.went("c", -1)
   q.add_later("b", 1)
   assert_eq(q.next(mine), "b")
-  assert_eq(q.counts(), Counts(0, 0, 1, 1, 1))
+  assert_eq(q.counts(), Counts(0, 0, 1, 2, 1))
   q.mail.send(queue.Over)
 }

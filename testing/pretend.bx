@@ -74,6 +74,8 @@ type Pretend {
   private settings: Pretending
   private numbers: shared.Number
   private plain: Cluster
+  // More than 0: it has been stopped.
+  private over: shared.Number
 
   // A cluster for the program under test.
   fn cluster(self) -> Cluster {
@@ -150,7 +152,9 @@ type Pretend {
     answer.receive() ?? []
   }
 
+  // The end: also for programs that still have a connection open.
   fn stop(self) {
+    let _ = self.over.add(1)
     self.listener.close_listener()
     self.drop_watches()
   }
@@ -164,6 +168,9 @@ type Pretend {
   // ================================================================ requests
 
   fn answer(self, req: http.Request) -> http.Response {
+    if self.over.get() > 0 {
+      return said(Reply(503, state.status(503, "ServiceUnavailable", "this pretend cluster has been stopped"))).with_header("Connection", "close")
+    }
     let query = query_of(req.query_string)
     if self.settings.token != "" and (req.header("Authorization") ?? "") != "Bearer {self.settings.token}" {
       return said(Reply(401, state.status(401, "Unauthorized", "Unauthorized")))
@@ -350,21 +357,18 @@ private fn all_kinds(p: Pretending) -> List[Kind] {
 private fn keep(mail: Channel[Mail], start: State) {
   var s = start
   while true {
-    match mail.receive() {
-      some(m) -> match m {
-        Asked(call, answer) -> {
-          let r = s.answer(call)
-          answer.send(r)
-        }
-        Follows(path, f) -> s.follow(path, f)
-        Leaves(number) -> s.unfollow(number)
-        Changes(how, done) -> {
-          s = how(s)
-          done.send(true)
-        }
-        Told(answer) -> answer.send(s.calls)
+    match mail.receive() ?? panic("nobody closes this channel") {
+      Asked(call, answer) -> {
+        let r = s.answer(call)
+        answer.send(r)
       }
-      none -> return
+      Follows(path, f) -> s.follow(path, f)
+      Leaves(number) -> s.unfollow(number)
+      Changes(how, done) -> {
+        s = how(s)
+        done.send(true)
+      }
+      Told(answer) -> answer.send(s.calls)
     }
   }
 }
@@ -393,7 +397,7 @@ fn pretend_with(settings: Pretending) -> Pretend! {
   let start = State(all_kinds(settings), tokens: settings.tokens, forbidden: settings.forbidden)
   let listener = net.listen_on("127.0.0.1", 0)
   let plain = cluster.at("http://127.0.0.1:{listener.port}")?.in_namespace(settings.namespace)
-  let ready = Pretend(listener.port, mail, listener, settings, shared.number(0), plain)
+  let ready = Pretend(listener.port, mail, listener, settings, shared.number(0), plain, shared.number(0))
   spawn keep(mail, start)
   spawn accept(ready)
   spawn stop_with(process.current(), ready)

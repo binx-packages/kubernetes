@@ -7,6 +7,7 @@ import cluster.cluster.{Cluster}
 import env
 import fs
 import http
+import jsonvalue
 import net
 import shared
 import tls
@@ -21,10 +22,7 @@ fn serve(handler: fn(http.Request) -> http.Response) -> Int! {
 
 private fn accept(listener: net.Listener, handler: fn(http.Request) -> http.Response) {
   while true {
-    match listener.accept() {
-      some(c) -> http.start_plain(c, 0, handler)
-      none -> return
-    }
+    http.start_plain(listener.accept() ?? panic("nobody closes it"), 0, handler)
   }
 }
 
@@ -70,6 +68,37 @@ fn alone() -> String! {
   home
 }
 
+// A JSON with all the fields of a type comes back with each of them, and an empty one
+// can be read too.
+fn both_ways(name: String, sample: String, turn: fn(String) -> String!) -> ! {
+  let came = turn(sample)
+  let whole = holds(jsonvalue.parse(came), jsonvalue.parse(sample))
+  assert_eq(whole ? "" : "{name}: {sample} came back as {came}", "")
+  let bare = turn("\{\}")
+  assert_eq(turn(bare), bare)
+}
+
+// Whether `all` has everything that `some_` has. What only says that it's there may
+// have more, or be left out.
+fn holds(all: jsonvalue.Value, some_: jsonvalue.Value) -> Bool {
+  if some_.keys().len() == 0 and some_.items().len() == 0 {
+    return some_.is_object() or all == some_
+  }
+  for key in some_.keys() {
+    if not holds(all.get(key) ?? jsonvalue.Null, some_.get(key) ?? jsonvalue.Null) {
+      return false
+    }
+  }
+  let one = all.items()
+  let two = some_.is_array() ? some_.items() : []
+  for i in 0..two.len() {
+    if i >= one.len() or not holds(one[i], two[i]) {
+      return false
+    }
+  }
+  true
+}
+
 // ================================================================ TLS
 
 // The files of an authority, a server's certificate for `name`, and a program's.
@@ -111,18 +140,12 @@ fn encrypted(c: Certs, to: Int, clients: Bool) -> Int! {
 
 private fn accept_tls(listener: tls.Listener, to: Int) {
   while true {
-    match listener.accept() {
-      some(c) -> spawn between(c, to)
-      none -> return
-    }
+    spawn between(listener.accept() ?? panic("nobody closes it"), to)
   }
 }
 
 private fn between(c: tls.Conn, to: Int) {
-  let inside = net.connect("127.0.0.1", to) catch _ {
-    c.close()
-    return
-  }
+  let inside = net.connect("127.0.0.1", to) ?? panic("no server behind the door")
   let back = spawn backwards(inside, c)
   while true {
     match c.read_bytes() {
@@ -168,19 +191,12 @@ fn script(answers: List[List[Bytes]]) -> Script! {
 
 private fn play(listener: net.Listener, answers: List[List[Bytes]], heard: Channel[String]) {
   for pieces in answers {
-    match listener.accept() {
-      some(c) -> {
-        for piece in pieces {
-          let came: Bytes?! = c.read_bytes_within(2_000)
-          match came {
-            ok(some(data)) -> heard.send(data.to_string_lossy())
-            _ -> heard.send("")
-          }
-          let _ = c.write_bytes(piece)
-        }
-        c.close()
-      }
-      none -> return
+    let c = listener.accept() ?? panic("nobody closes it")
+    for piece in pieces {
+      let came = (c.read_bytes_within(2_000) catch _ { none }) ?? "".to_bytes()
+      heard.send(came.to_string_lossy())
+      let _ = c.write_bytes(piece)
     }
+    c.close()
   }
 }

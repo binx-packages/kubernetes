@@ -41,8 +41,8 @@ type Follower {
 // Where a path leads.
 type Place {
   kind: Kind
-  namespace: String = ""
-  name: String = ""
+  namespace: String
+  name: String
   part: String = ""
 }
 
@@ -526,6 +526,9 @@ type State {
         let v = self.things[one] ?? jsonvalue.Null
         f.lines.send(told("ADDED", f, v))
       }
+      if (f.query["sendInitialEvents"] ?? "") == "true" {
+        f.lines.send("\{\"type\":\"BOOKMARK\",\"object\":\{\"kind\":\"{where_of(f).kind.kind}\",\"metadata\":\{\"resourceVersion\":\"{self.version}\",\"annotations\":\{\"k8s.io/initial-events-end\":\"true\"\}\}\}\}\n")
+      }
     } else if from < self.oldest {
       f.lines.send("\{\"type\":\"ERROR\",\"object\":{status(410, "Expired", "too old resource version: {from} ({self.oldest})")}\}\n")
       f.lines.close()
@@ -590,7 +593,7 @@ type State {
 }
 
 private fn where_of(f: Follower) -> Place {
-  f.place ?? Place(Kind(kind: "", resource: ""))
+  f.place ?? Place(Kind(kind: "", resource: ""), "", "")
 }
 
 private fn told(type_: String, f: Follower, v: jsonvalue.Value) -> String {

@@ -39,7 +39,7 @@ export testing.pretend.{Pretend, Pretending, Ran, pretend, pretend_with}
 export watching.store.{Keeping, News, Store, key_of}
 export watching.stream.{Change, Watch, Watching}
 export watching.waiting.{daemon_set_is_ready, deployment_is_ready, job_has_failed, job_is_complete, pod_is_done, pod_is_ready, pod_is_running, stateful_set_is_ready}
-export webhooks.admission.{Admission, Operation, Verdict, admit, convert}
+export webhooks.admission.{Admission, Operation, Verdict, admit, authenticate, convert}
 export webhooks.definitions.{Column, ColumnType, Definition, Described, Rule, Schema}
 
 // ---- made by tools/resources.bx: start

@@ -88,6 +88,56 @@ fn test_a_state_that_was_forgotten_is_listed_again() -> ! {
   assert_eq(next(w), "all a")
 }
 
+fn test_the_first_ones_can_come_through_the_watch() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("b"))
+  let _ = maps.create(map("a"))
+  var how = quick()
+  how.streamed = true
+  let w = maps.watch_with(how)
+  assert_eq(next(w), "all a b")
+  let _ = maps.create(map("c"))
+  assert_eq(next(w), "+c")
+  there.fail(403, "Forbidden", "not now", 2, 0)
+  there.forget()
+  there.drop_watches()
+  assert_eq(next(w), "! not now")
+  assert_eq(next(w), "! not now")
+  assert_eq(next(w), "all a b c")
+  for one in there.requests() {
+    assert(one != "GET /api/v1/namespaces/default/configmaps")
+  }
+}
+
+fn test_a_cluster_that_cannot_stream_the_first_ones_is_asked_for_a_list() -> ! {
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    if req.query_string.contains("sendInitialEvents=true") {
+      return helping.refusal(422, "Invalid", "sendInitialEvents is forbidden for watch")
+    }
+    if req.query_string.contains("watch=1") {
+      return http.text(line("ADDED", "b", 6))
+    }
+    helping.json(200, '{"metadata":{"resourceVersion":"5"},"items":[{"metadata":{"name":"a"}}]}')
+  })
+  var how = quick()
+  how.streamed = true
+  let w = c.config_maps().watch_with(how)
+  assert_eq(next(w), "all a")
+  assert_eq(next(w), "+b")
+}
+
+fn test_first_ones_that_are_cut_off_start_again() -> ! {
+  let mark = "\{\"type\":\"BOOKMARK\",\"object\":\{\"metadata\":\{\"resourceVersion\":\"9\",\"annotations\":\{\"k8s.io/initial-events-end\":\"true\"\}\}\}\}\n"
+  let plain = "\{\"type\":\"BOOKMARK\",\"object\":\{\"metadata\":\{\"resourceVersion\":\"8\"\}\}\}\n"
+  let c = helping.answering(helping.in_turn([http.text(line("ADDED", "lost", 6)), http.text(line("ADDED", "a", 6) + plain + mark + line("ADDED", "b", 10))]))
+  var how = quick()
+  how.streamed = true
+  let w = c.config_maps().watch_with(how)
+  assert_eq(next(w), "all a")
+  assert_eq(next(w), "+b")
+}
+
 fn test_a_watch_can_start_from_a_state() -> ! {
   let there = pretend.pretend()
   let maps = there.cluster().config_maps()

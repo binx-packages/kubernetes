@@ -1,0 +1,6 @@
+{
+  "name": "kubernetes_examples",
+  "dependencies": {
+    "kubernetes": ".."
+  }
+}

@@ -1,0 +1,870 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.core_v1
+import tests.helping
+
+fn test_every_type_of_core_v1() -> ! {
+  helping.both_ways("AWSElasticBlockStoreVolumeSource", '{"fsType":"a","partition":7,"readOnly":true,"volumeID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.AWSElasticBlockStoreVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Affinity", '{"nodeAffinity":{},"podAffinity":{},"podAntiAffinity":{}}', fn(text: String) -> String! {
+    let v: core_v1.Affinity = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("AppArmorProfile", '{"localhostProfile":"a","type":"RuntimeDefault"}', fn(text: String) -> String! {
+    let v: core_v1.AppArmorProfile = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("AttachedVolume", '{"devicePath":"a","name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.AttachedVolume = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("AzureDiskVolumeSource", '{"cachingMode":"a","diskName":"a","diskURI":"a","fsType":"a","kind":"a","readOnly":true}', fn(text: String) -> String! {
+    let v: core_v1.AzureDiskVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("AzureFilePersistentVolumeSource", '{"readOnly":true,"secretName":"a","secretNamespace":"a","shareName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.AzureFilePersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("AzureFileVolumeSource", '{"readOnly":true,"secretName":"a","shareName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.AzureFileVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CSIPersistentVolumeSource", '{"controllerExpandSecretRef":{},"controllerPublishSecretRef":{},"driver":"a","fsType":"a","nodeExpandSecretRef":{},"nodePublishSecretRef":{},"nodeStageSecretRef":{},"readOnly":true,"volumeAttributes":{"a":"a"},"volumeHandle":"a"}', fn(text: String) -> String! {
+    let v: core_v1.CSIPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CSIVolumeSource", '{"driver":"a","fsType":"a","nodePublishSecretRef":{},"readOnly":true,"volumeAttributes":{"a":"a"}}', fn(text: String) -> String! {
+    let v: core_v1.CSIVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Capabilities", '{"add":["a"],"drop":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.Capabilities = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CephFSPersistentVolumeSource", '{"monitors":["a"],"path":"a","readOnly":true,"secretFile":"a","secretRef":{},"user":"a"}', fn(text: String) -> String! {
+    let v: core_v1.CephFSPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CephFSVolumeSource", '{"monitors":["a"],"path":"a","readOnly":true,"secretFile":"a","secretRef":{},"user":"a"}', fn(text: String) -> String! {
+    let v: core_v1.CephFSVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CgroupOptions", '{"mountMode":"a"}', fn(text: String) -> String! {
+    let v: core_v1.CgroupOptions = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CinderPersistentVolumeSource", '{"fsType":"a","readOnly":true,"secretRef":{},"volumeID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.CinderPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CinderVolumeSource", '{"fsType":"a","readOnly":true,"secretRef":{},"volumeID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.CinderVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ClientIPConfig", '{"timeoutSeconds":7}', fn(text: String) -> String! {
+    let v: core_v1.ClientIPConfig = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ClusterTrustBundleProjection", '{"labelSelector":{},"name":"a","optional":true,"path":"a","signerName":"a","user":7}', fn(text: String) -> String! {
+    let v: core_v1.ClusterTrustBundleProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ConfigMap", '{"binaryData":{"a":"a"},"data":{"a":"a"},"immutable":true,"metadata":{}}', fn(text: String) -> String! {
+    let v: core_v1.ConfigMap = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ConfigMapEnvSource", '{"name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.ConfigMapEnvSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ConfigMapKeySelector", '{"key":"a","name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.ConfigMapKeySelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ConfigMapNodeConfigSource", '{"kubeletConfigKey":"a","name":"a","namespace":"a","resourceVersion":"a","uid":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ConfigMapNodeConfigSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ConfigMapProjection", '{"items":[{}],"name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.ConfigMapProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ConfigMapVolumeSource", '{"defaultMode":7,"defaultUser":7,"items":[{}],"name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.ConfigMapVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Container", '{"args":["a"],"command":["a"],"env":[{}],"envFrom":[{}],"hostCgroupNamespace":true,"image":"a","imagePullPolicy":"Always","lifecycle":{},"livenessProbe":{},"name":"a","ports":[{}],"readinessProbe":{},"resizePolicy":[{}],"resources":{},"restartPolicy":"Always","restartPolicyRules":[{}],"securityContext":{},"startupProbe":{},"stdin":true,"stdinOnce":true,"terminationMessagePath":"a","terminationMessagePolicy":"File","tty":true,"volumeDevices":[{}],"volumeMounts":[{}],"workingDir":"a"}', fn(text: String) -> String! {
+    let v: core_v1.Container = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerExtendedResourceRequest", '{"containerName":"a","requestName":"a","resourceName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ContainerExtendedResourceRequest = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerImage", '{"names":["a"],"sizeBytes":7}', fn(text: String) -> String! {
+    let v: core_v1.ContainerImage = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerPort", '{"containerPort":7,"hostIP":"a","hostPort":7,"name":"a","protocol":"TCP"}', fn(text: String) -> String! {
+    let v: core_v1.ContainerPort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerResizePolicy", '{"resourceName":"a","restartPolicy":"NotRequired"}', fn(text: String) -> String! {
+    let v: core_v1.ContainerResizePolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerRestartRule", '{"action":"a","exitCodes":{}}', fn(text: String) -> String! {
+    let v: core_v1.ContainerRestartRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerRestartRuleOnExitCodes", '{"operator":"a","values":[7]}', fn(text: String) -> String! {
+    let v: core_v1.ContainerRestartRuleOnExitCodes = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerState", '{"running":{},"terminated":{},"waiting":{}}', fn(text: String) -> String! {
+    let v: core_v1.ContainerState = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerStateRunning", '{"startedAt":"2026-12-17T09:00:00Z"}', fn(text: String) -> String! {
+    let v: core_v1.ContainerStateRunning = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerStateTerminated", '{"containerID":"a","exitCode":7,"finishedAt":"2026-12-17T09:00:00Z","message":"a","reason":"a","signal":7,"startedAt":"2026-12-17T09:00:00Z"}', fn(text: String) -> String! {
+    let v: core_v1.ContainerStateTerminated = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerStateWaiting", '{"message":"a","reason":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ContainerStateWaiting = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerStatus", '{"allocatedResources":{"a":"a"},"allocatedResourcesStatus":[{}],"containerID":"a","image":"a","imageID":"a","lastState":{},"name":"a","ready":true,"resources":{},"restartCount":7,"started":true,"state":{},"stopSignal":"a","user":{},"volumeMounts":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.ContainerStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerUser", '{"linux":{}}', fn(text: String) -> String! {
+    let v: core_v1.ContainerUser = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonEndpoint", '{"Port":7}', fn(text: String) -> String! {
+    let v: core_v1.DaemonEndpoint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DownwardAPIProjection", '{"items":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.DownwardAPIProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DownwardAPIVolumeFile", '{"fieldRef":{},"mode":7,"path":"a","resourceFieldRef":{},"user":7}', fn(text: String) -> String! {
+    let v: core_v1.DownwardAPIVolumeFile = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DownwardAPIVolumeSource", '{"defaultMode":7,"defaultUser":7,"items":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.DownwardAPIVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EmptyDirVolumeSource", '{"medium":"a","mode":7,"sizeLimit":"a"}', fn(text: String) -> String! {
+    let v: core_v1.EmptyDirVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointAddress", '{"hostname":"a","ip":"a","nodeName":"a","targetRef":{}}', fn(text: String) -> String! {
+    let v: core_v1.EndpointAddress = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointPort", '{"appProtocol":"a","name":"a","port":7,"protocol":"TCP"}', fn(text: String) -> String! {
+    let v: core_v1.EndpointPort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointSubset", '{"addresses":[{}],"notReadyAddresses":[{}],"ports":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.EndpointSubset = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Endpoints", '{"metadata":{},"subsets":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.Endpoints = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EnvFromSource", '{"configMapRef":{},"prefix":"a","secretRef":{}}', fn(text: String) -> String! {
+    let v: core_v1.EnvFromSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EnvVar", '{"name":"a","value":"a","valueFrom":{}}', fn(text: String) -> String! {
+    let v: core_v1.EnvVar = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EnvVarSource", '{"configMapKeyRef":{},"fieldRef":{},"fileKeyRef":{},"resourceFieldRef":{},"secretKeyRef":{}}', fn(text: String) -> String! {
+    let v: core_v1.EnvVarSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EphemeralContainer", '{"args":["a"],"command":["a"],"env":[{}],"envFrom":[{}],"hostCgroupNamespace":true,"image":"a","imagePullPolicy":"Always","lifecycle":{},"livenessProbe":{},"name":"a","ports":[{}],"readinessProbe":{},"resizePolicy":[{}],"resources":{},"restartPolicy":"Always","restartPolicyRules":[{}],"securityContext":{},"startupProbe":{},"stdin":true,"stdinOnce":true,"targetContainerName":"a","terminationMessagePath":"a","terminationMessagePolicy":"File","tty":true,"volumeDevices":[{}],"volumeMounts":[{}],"workingDir":"a"}', fn(text: String) -> String! {
+    let v: core_v1.EphemeralContainer = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EphemeralVolumeSource", '{"volumeClaimTemplate":{}}', fn(text: String) -> String! {
+    let v: core_v1.EphemeralVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Event", '{"action":"a","count":7,"eventTime":"2026-12-17T09:00:00Z","firstTimestamp":"2026-12-17T09:00:00Z","involvedObject":{},"lastTimestamp":"2026-12-17T09:00:00Z","message":"a","metadata":{},"reason":"a","related":{},"reportingComponent":"a","reportingInstance":"a","series":{},"source":{},"type":"Normal"}', fn(text: String) -> String! {
+    let v: core_v1.Event = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EventSeries", '{"count":7,"lastObservedTime":"2026-12-17T09:00:00Z"}', fn(text: String) -> String! {
+    let v: core_v1.EventSeries = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EventSource", '{"component":"a","host":"a"}', fn(text: String) -> String! {
+    let v: core_v1.EventSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EvictionResponder", '{"name":"a","priority":7}', fn(text: String) -> String! {
+    let v: core_v1.EvictionResponder = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ExecAction", '{"command":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.ExecAction = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ExtraNodeAllocatableResource", '{"containerName":"a","limits":{"a":"a"},"requests":{"a":"a"}}', fn(text: String) -> String! {
+    let v: core_v1.ExtraNodeAllocatableResource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("FCVolumeSource", '{"fsType":"a","lun":7,"readOnly":true,"targetWWNs":["a"],"wwids":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.FCVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("FileKeySelector", '{"key":"a","optional":true,"path":"a","volumeName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.FileKeySelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("FlexPersistentVolumeSource", '{"driver":"a","fsType":"a","options":{"a":"a"},"readOnly":true,"secretRef":{}}', fn(text: String) -> String! {
+    let v: core_v1.FlexPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("FlexVolumeSource", '{"driver":"a","fsType":"a","options":{"a":"a"},"readOnly":true,"secretRef":{}}', fn(text: String) -> String! {
+    let v: core_v1.FlexVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("FlockerVolumeSource", '{"datasetName":"a","datasetUUID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.FlockerVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("GCEPersistentDiskVolumeSource", '{"fsType":"a","partition":7,"pdName":"a","readOnly":true}', fn(text: String) -> String! {
+    let v: core_v1.GCEPersistentDiskVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("GRPCAction", '{"mode":"a","port":"a","service":"a"}', fn(text: String) -> String! {
+    let v: core_v1.GRPCAction = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("GitRepoVolumeSource", '{"directory":"a","repository":"a","revision":"a"}', fn(text: String) -> String! {
+    let v: core_v1.GitRepoVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("GlusterfsPersistentVolumeSource", '{"endpoints":"a","endpointsNamespace":"a","path":"a","readOnly":true}', fn(text: String) -> String! {
+    let v: core_v1.GlusterfsPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("GlusterfsVolumeSource", '{"endpoints":"a","path":"a","readOnly":true}', fn(text: String) -> String! {
+    let v: core_v1.GlusterfsVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HTTPGetAction", '{"host":"a","httpHeaders":[{}],"path":"a","port":"a","protocol":"a","scheme":"HTTP"}', fn(text: String) -> String! {
+    let v: core_v1.HTTPGetAction = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HTTPHeader", '{"name":"a","value":"a"}', fn(text: String) -> String! {
+    let v: core_v1.HTTPHeader = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HostAlias", '{"hostnames":["a"],"ip":"a"}', fn(text: String) -> String! {
+    let v: core_v1.HostAlias = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HostIP", '{"ip":"a"}', fn(text: String) -> String! {
+    let v: core_v1.HostIP = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HostPathVolumeSource", '{"path":"a","type":"DirectoryOrCreate"}', fn(text: String) -> String! {
+    let v: core_v1.HostPathVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ISCSIPersistentVolumeSource", '{"chapAuthDiscovery":true,"chapAuthSession":true,"fsType":"a","initiatorName":"a","iqn":"a","iscsiInterface":"a","lun":7,"portals":["a"],"readOnly":true,"secretRef":{},"targetPortal":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ISCSIPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ISCSIVolumeSource", '{"chapAuthDiscovery":true,"chapAuthSession":true,"fsType":"a","initiatorName":"a","iqn":"a","iscsiInterface":"a","lun":7,"portals":["a"],"readOnly":true,"secretRef":{},"targetPortal":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ISCSIVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ImageVolumeSource", '{"pullPolicy":"Always","reference":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ImageVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ImageVolumeStatus", '{"imageRef":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ImageVolumeStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("KeyToPath", '{"key":"a","mode":7,"path":"a","user":7}', fn(text: String) -> String! {
+    let v: core_v1.KeyToPath = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Lifecycle", '{"postStart":{},"preStop":{},"stopSignal":"a"}', fn(text: String) -> String! {
+    let v: core_v1.Lifecycle = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LifecycleHandler", '{"exec":{},"httpGet":{},"sleep":{},"tcpSocket":{}}', fn(text: String) -> String! {
+    let v: core_v1.LifecycleHandler = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LimitRange", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: core_v1.LimitRange = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LimitRangeItem", '{"default":{"a":"a"},"defaultRequest":{"a":"a"},"max":{"a":"a"},"maxLimitRequestRatio":{"a":"a"},"min":{"a":"a"},"type":"Pod"}', fn(text: String) -> String! {
+    let v: core_v1.LimitRangeItem = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LimitRangeSpec", '{"limits":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.LimitRangeSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LinuxContainerUser", '{"gid":7,"supplementalGroups":[7],"uid":7}', fn(text: String) -> String! {
+    let v: core_v1.LinuxContainerUser = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LoadBalancerIngress", '{"hostname":"a","ip":"a","ipMode":"a","ports":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.LoadBalancerIngress = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LoadBalancerStatus", '{"ingress":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.LoadBalancerStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LocalObjectReference", '{"name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.LocalObjectReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LocalVolumeSource", '{"fsType":"a","path":"a"}', fn(text: String) -> String! {
+    let v: core_v1.LocalVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ModifyVolumeStatus", '{"status":"a","targetVolumeAttributesClassName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ModifyVolumeStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NFSVolumeSource", '{"path":"a","readOnly":true,"server":"a"}', fn(text: String) -> String! {
+    let v: core_v1.NFSVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Namespace", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.Namespace = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NamespaceCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.NamespaceCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NamespaceSpec", '{"finalizers":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.NamespaceSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NamespaceStatus", '{"conditions":[{}],"phase":"Active"}', fn(text: String) -> String! {
+    let v: core_v1.NamespaceStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Node", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.Node = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeAddress", '{"address":"a","type":"Hostname"}', fn(text: String) -> String! {
+    let v: core_v1.NodeAddress = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeAffinity", '{"preferredDuringSchedulingIgnoredDuringExecution":[{}],"requiredDuringSchedulingIgnoredDuringExecution":{}}', fn(text: String) -> String! {
+    let v: core_v1.NodeAffinity = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeCondition", '{"lastHeartbeatTime":"2026-12-17T09:00:00Z","lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.NodeCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeConfigSource", '{"configMap":{}}', fn(text: String) -> String! {
+    let v: core_v1.NodeConfigSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeConfigStatus", '{"active":{},"assigned":{},"error":"a","lastKnownGood":{}}', fn(text: String) -> String! {
+    let v: core_v1.NodeConfigStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeDaemonEndpoints", '{"kubeletEndpoint":{}}', fn(text: String) -> String! {
+    let v: core_v1.NodeDaemonEndpoints = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeFeatures", '{"supplementalGroupsPolicy":true}', fn(text: String) -> String! {
+    let v: core_v1.NodeFeatures = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodePodPreemptionPolicy", '{"disableResizePreemption":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.NodePodPreemptionPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeRuntimeHandler", '{"features":{},"name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.NodeRuntimeHandler = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeRuntimeHandlerFeatures", '{"cgroupNamespaces":true,"recursiveReadOnlyMounts":true,"userNamespaces":true}', fn(text: String) -> String! {
+    let v: core_v1.NodeRuntimeHandlerFeatures = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeSelector", '{"nodeSelectorTerms":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.NodeSelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeSelectorRequirement", '{"key":"a","operator":"In","values":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.NodeSelectorRequirement = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeSelectorTerm", '{"matchExpressions":[{}],"matchFields":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.NodeSelectorTerm = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeSpec", '{"configSource":{},"externalID":"a","podCIDR":"a","podCIDRs":["a"],"podPreemptionPolicy":{},"providerID":"a","taints":[{}],"unschedulable":true}', fn(text: String) -> String! {
+    let v: core_v1.NodeSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeStatus", '{"addresses":[{}],"allocatable":{"a":"a"},"capacity":{"a":"a"},"conditions":[{}],"config":{},"daemonEndpoints":{},"declaredFeatures":["a"],"features":{},"images":[{}],"nodeInfo":{},"phase":"a","runtimeHandlers":[{}],"volumesAttached":[{}],"volumesInUse":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.NodeStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeSwapStatus", '{"capacity":7}', fn(text: String) -> String! {
+    let v: core_v1.NodeSwapStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NodeSystemInfo", '{"architecture":"a","bootID":"a","containerRuntimeVersion":"a","kernelVersion":"a","kubeProxyVersion":"a","kubeletVersion":"a","machineID":"a","operatingSystem":"a","osImage":"a","runningInUserNamespace":true,"swap":{},"systemUUID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.NodeSystemInfo = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectFieldSelector", '{"apiVersion":"a","fieldPath":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ObjectFieldSelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectReference", '{"apiVersion":"a","fieldPath":"a","kind":"a","name":"a","namespace":"a","resourceVersion":"a","uid":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ObjectReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolume", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolume = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeClaim", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeClaim = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeClaimCondition", '{"lastProbeTime":"2026-12-17T09:00:00Z","lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeClaimCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeClaimSpec", '{"accessModes":["ReadWriteOnce"],"dataSource":{},"dataSourceRef":{},"resources":{},"selector":{},"storageClassName":"a","volumeAttributesClassName":"a","volumeMode":"Filesystem","volumeName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeClaimSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeClaimStatus", '{"accessModes":["ReadWriteOnce"],"allocatedResourceStatuses":{"a":"a"},"allocatedResources":{"a":"a"},"capacity":{"a":"a"},"conditions":[{}],"currentVolumeAttributesClassName":"a","healthStatus":{},"modifyVolumeStatus":{},"phase":"Pending"}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeClaimStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeClaimTemplate", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeClaimTemplate = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeClaimVolumeSource", '{"claimName":"a","readOnly":true}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeClaimVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeSpec", '{"accessModes":["ReadWriteOnce"],"awsElasticBlockStore":{},"azureDisk":{},"azureFile":{},"capacity":{"a":"a"},"cephfs":{},"cinder":{},"claimRef":{},"csi":{},"fc":{},"flexVolume":{},"flocker":{},"gcePersistentDisk":{},"glusterfs":{},"hostPath":{},"iscsi":{},"local":{},"mountOptions":["a"],"nfs":{},"nodeAffinity":{},"persistentVolumeReclaimPolicy":"Retain","photonPersistentDisk":{},"portworxVolume":{},"quobyte":{},"rbd":{},"scaleIO":{},"storageClassName":"a","storageos":{},"volumeAttributesClassName":"a","volumeMode":"Filesystem","vsphereVolume":{}}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PersistentVolumeStatus", '{"lastPhaseTransitionTime":"2026-12-17T09:00:00Z","message":"a","phase":"Pending","reason":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PersistentVolumeStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PhotonPersistentDiskVolumeSource", '{"fsType":"a","pdID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PhotonPersistentDiskVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Pod", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.Pod = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodAffinity", '{"preferredDuringSchedulingIgnoredDuringExecution":[{}],"requiredDuringSchedulingIgnoredDuringExecution":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.PodAffinity = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodAffinityTerm", '{"labelSelector":{},"matchLabelKeys":["a"],"mismatchLabelKeys":["a"],"namespaceSelector":{},"namespaces":["a"],"topologyKey":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodAffinityTerm = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodAntiAffinity", '{"preferredDuringSchedulingIgnoredDuringExecution":[{}],"requiredDuringSchedulingIgnoredDuringExecution":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.PodAntiAffinity = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodCertificateProjection", '{"certificateChainPath":"a","credentialBundlePath":"a","keyPath":"a","keyType":"a","maxExpirationSeconds":7,"signerName":"a","user":7,"userAnnotations":{"a":"a"}}', fn(text: String) -> String! {
+    let v: core_v1.PodCertificateProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodCondition", '{"lastProbeTime":"2026-12-17T09:00:00Z","lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","observedGeneration":7,"reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodDNSConfig", '{"nameservers":["a"],"options":[{}],"searches":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.PodDNSConfig = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodDNSConfigOption", '{"name":"a","value":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodDNSConfigOption = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodExtendedResourceClaimStatus", '{"requestMappings":[{}],"resourceClaimName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodExtendedResourceClaimStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodIP", '{"ip":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodIP = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodOS", '{"name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodOS = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodReadinessGate", '{"conditionType":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodReadinessGate = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodResourceClaim", '{"name":"a","resourceClaimName":"a","resourceClaimTemplateName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodResourceClaim = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodResourceClaimStatus", '{"name":"a","resourceClaimName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodResourceClaimStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodSchedulingGate", '{"name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodSchedulingGate = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodSchedulingGroup", '{"podGroupName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodSchedulingGroup = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodSecurityContext", '{"appArmorProfile":{},"fsGroup":7,"fsGroupChangePolicy":"OnRootMismatch","runAsGroup":7,"runAsNonRoot":true,"runAsUser":7,"seLinuxChangePolicy":"a","seLinuxOptions":{},"seccompProfile":{},"supplementalGroups":[7],"supplementalGroupsPolicy":"Merge","sysctls":[{}],"windowsOptions":{}}', fn(text: String) -> String! {
+    let v: core_v1.PodSecurityContext = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodSpec", '{"activeDeadlineSeconds":7,"affinity":{},"automountServiceAccountToken":true,"containers":[{}],"dnsConfig":{},"dnsPolicy":"ClusterFirst","enableServiceLinks":true,"ephemeralContainers":[{}],"evictionResponders":[{}],"hostAliases":[{}],"hostIPC":true,"hostNetwork":true,"hostPID":true,"hostUsers":true,"hostname":"a","hostnameOverride":"a","imagePullSecrets":[{}],"initContainers":[{}],"nodeName":"a","nodeSelector":{"a":"a"},"os":{},"overhead":{"a":"a"},"podNetwork":"a","preemptionPolicy":"PreemptLowerPriority","priority":7,"priorityClassName":"a","readinessGates":[{}],"resourceClaims":[{}],"resources":{},"restartPolicy":"Always","runtimeClassName":"a","schedulerName":"a","schedulingGates":[{}],"schedulingGroup":{},"securityContext":{},"serviceAccount":"a","serviceAccountName":"a","setHostnameAsFQDN":true,"shareProcessNamespace":true,"subdomain":"a","terminationGracePeriodSeconds":7,"tolerations":[{}],"topologySpreadConstraints":[{}],"volumes":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.PodSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodStatus", '{"allocatedResources":{"a":"a"},"conditions":[{}],"containerStatuses":[{}],"ephemeralContainerStatuses":[{}],"extendedResourceClaimStatus":{},"extraNodeAllocatableResources":[{}],"hostIP":"a","hostIPs":[{}],"initContainerStatuses":[{}],"message":"a","nominatedNodeName":"a","observedGeneration":7,"phase":"Pending","podIP":"a","podIPs":[{}],"qosClass":"Guaranteed","reason":"a","resize":"a","resourceClaimStatuses":[{}],"resources":{},"startTime":"2026-12-17T09:00:00Z","volumeStatuses":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.PodStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodTemplateSpec", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: core_v1.PodTemplateSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodVolumeStatus", '{"healthStatus":{},"hostPhase":"a","name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PodVolumeStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PortStatus", '{"error":"a","port":7,"protocol":"TCP"}', fn(text: String) -> String! {
+    let v: core_v1.PortStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PortworxVolumeSource", '{"fsType":"a","readOnly":true,"volumeID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.PortworxVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PreferredSchedulingTerm", '{"preference":{},"weight":7}', fn(text: String) -> String! {
+    let v: core_v1.PreferredSchedulingTerm = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Probe", '{"exec":{},"failureThreshold":7,"grpc":{},"httpGet":{},"initialDelaySeconds":7,"periodSeconds":7,"successThreshold":7,"tcpSocket":{},"terminationGracePeriodSeconds":7,"timeoutSeconds":7}', fn(text: String) -> String! {
+    let v: core_v1.Probe = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ProjectedVolumeSource", '{"defaultMode":7,"defaultUser":7,"sources":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.ProjectedVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("QuobyteVolumeSource", '{"group":"a","readOnly":true,"registry":"a","tenant":"a","user":"a","volume":"a"}', fn(text: String) -> String! {
+    let v: core_v1.QuobyteVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RBDPersistentVolumeSource", '{"fsType":"a","image":"a","keyring":"a","monitors":["a"],"pool":"a","readOnly":true,"secretRef":{},"user":"a"}', fn(text: String) -> String! {
+    let v: core_v1.RBDPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RBDVolumeSource", '{"fsType":"a","image":"a","keyring":"a","monitors":["a"],"pool":"a","readOnly":true,"secretRef":{},"user":"a"}', fn(text: String) -> String! {
+    let v: core_v1.RBDVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicationController", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.ReplicationController = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicationControllerCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ReplicationControllerCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicationControllerSpec", '{"minReadySeconds":7,"replicas":7,"selector":{"a":"a"},"template":{}}', fn(text: String) -> String! {
+    let v: core_v1.ReplicationControllerSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicationControllerStatus", '{"availableReplicas":7,"conditions":[{}],"fullyLabeledReplicas":7,"observedGeneration":7,"readyReplicas":7,"replicas":7}', fn(text: String) -> String! {
+    let v: core_v1.ReplicationControllerStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceClaim", '{"name":"a","request":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ResourceClaim = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceFieldSelector", '{"containerName":"a","divisor":"a","resource":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ResourceFieldSelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceHealth", '{"health":"a","message":"a","resourceID":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ResourceHealth = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceQuota", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.ResourceQuota = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceQuotaSpec", '{"hard":{"a":"a"},"scopeSelector":{},"scopes":["Terminating"]}', fn(text: String) -> String! {
+    let v: core_v1.ResourceQuotaSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceQuotaStatus", '{"hard":{"a":"a"},"used":{"a":"a"}}', fn(text: String) -> String! {
+    let v: core_v1.ResourceQuotaStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceRequirements", '{"claims":[{}],"limits":{"a":"a"},"requests":{"a":"a"}}', fn(text: String) -> String! {
+    let v: core_v1.ResourceRequirements = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceStatus", '{"name":"a","resources":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.ResourceStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SELinuxOptions", '{"level":"a","role":"a","type":"a","user":"a"}', fn(text: String) -> String! {
+    let v: core_v1.SELinuxOptions = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ScaleIOPersistentVolumeSource", '{"fsType":"a","gateway":"a","protectionDomain":"a","readOnly":true,"secretRef":{},"sslEnabled":true,"storageMode":"a","storagePool":"a","system":"a","volumeName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ScaleIOPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ScaleIOVolumeSource", '{"fsType":"a","gateway":"a","protectionDomain":"a","readOnly":true,"secretRef":{},"sslEnabled":true,"storageMode":"a","storagePool":"a","system":"a","volumeName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ScaleIOVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ScopeSelector", '{"matchExpressions":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.ScopeSelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ScopedResourceSelectorRequirement", '{"operator":"In","scopeName":"Terminating","values":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.ScopedResourceSelectorRequirement = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SeccompProfile", '{"localhostProfile":"a","oci":{},"type":"RuntimeDefault"}', fn(text: String) -> String! {
+    let v: core_v1.SeccompProfile = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Secret", '{"data":{"a":"a"},"immutable":true,"metadata":{},"stringData":{"a":"a"},"type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.Secret = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecretEnvSource", '{"name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.SecretEnvSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecretKeySelector", '{"key":"a","name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.SecretKeySelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecretProjection", '{"items":[{}],"name":"a","optional":true}', fn(text: String) -> String! {
+    let v: core_v1.SecretProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecretReference", '{"name":"a","namespace":"a"}', fn(text: String) -> String! {
+    let v: core_v1.SecretReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecretVolumeSource", '{"defaultMode":7,"defaultUser":7,"items":[{}],"optional":true,"secretName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.SecretVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecurityContext", '{"allowPrivilegeEscalation":true,"appArmorProfile":{},"capabilities":{},"cgroupOptions":{},"privileged":true,"procMount":"Default","readOnlyRootFilesystem":true,"runAsGroup":7,"runAsNonRoot":true,"runAsUser":7,"seLinuxOptions":{},"seccompProfile":{},"windowsOptions":{}}', fn(text: String) -> String! {
+    let v: core_v1.SecurityContext = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecurityProfileOCI", '{"baseProfile":{},"ref":"a"}', fn(text: String) -> String! {
+    let v: core_v1.SecurityProfileOCI = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SecurityProfileOCIBase", '{"localhostProfile":"a","type":"a"}', fn(text: String) -> String! {
+    let v: core_v1.SecurityProfileOCIBase = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Service", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: core_v1.Service = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ServiceAccount", '{"automountServiceAccountToken":true,"imagePullSecrets":[{}],"metadata":{},"secrets":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.ServiceAccount = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ServiceAccountTokenProjection", '{"audience":"a","expirationSeconds":7,"path":"a","user":7}', fn(text: String) -> String! {
+    let v: core_v1.ServiceAccountTokenProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ServicePort", '{"appProtocol":"a","name":"a","nodePort":7,"port":7,"protocol":"TCP","targetPort":"a"}', fn(text: String) -> String! {
+    let v: core_v1.ServicePort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ServiceSpec", '{"allocateLoadBalancerNodePorts":true,"clusterIP":"a","clusterIPs":["a"],"externalIPs":["a"],"externalName":"a","externalTrafficPolicy":"Cluster","healthCheckNodePort":7,"internalTrafficPolicy":"Cluster","ipFamilies":["IPv4"],"ipFamilyPolicy":"SingleStack","loadBalancerClass":"a","loadBalancerIP":"a","loadBalancerSourceRanges":["a"],"ports":[{}],"publishNotReadyAddresses":true,"selector":{"a":"a"},"sessionAffinity":"None","sessionAffinityConfig":{},"trafficDistribution":"a","type":"ClusterIP"}', fn(text: String) -> String! {
+    let v: core_v1.ServiceSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ServiceStatus", '{"conditions":[{}],"loadBalancer":{}}', fn(text: String) -> String! {
+    let v: core_v1.ServiceStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SessionAffinityConfig", '{"clientIP":{}}', fn(text: String) -> String! {
+    let v: core_v1.SessionAffinityConfig = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SleepAction", '{"seconds":7}', fn(text: String) -> String! {
+    let v: core_v1.SleepAction = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StorageOSPersistentVolumeSource", '{"fsType":"a","readOnly":true,"secretRef":{},"volumeName":"a","volumeNamespace":"a"}', fn(text: String) -> String! {
+    let v: core_v1.StorageOSPersistentVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StorageOSVolumeSource", '{"fsType":"a","readOnly":true,"secretRef":{},"volumeName":"a","volumeNamespace":"a"}', fn(text: String) -> String! {
+    let v: core_v1.StorageOSVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Sysctl", '{"name":"a","value":"a"}', fn(text: String) -> String! {
+    let v: core_v1.Sysctl = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("TCPSocketAction", '{"host":"a","port":"a"}', fn(text: String) -> String! {
+    let v: core_v1.TCPSocketAction = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Taint", '{"effect":"NoSchedule","key":"a","timeAdded":"2026-12-17T09:00:00Z","value":"a"}', fn(text: String) -> String! {
+    let v: core_v1.Taint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Toleration", '{"effect":"NoSchedule","key":"a","operator":"Exists","tolerationSeconds":7,"value":"a"}', fn(text: String) -> String! {
+    let v: core_v1.Toleration = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("TopologySelectorLabelRequirement", '{"key":"a","values":["a"]}', fn(text: String) -> String! {
+    let v: core_v1.TopologySelectorLabelRequirement = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("TopologySelectorTerm", '{"matchLabelExpressions":[{}]}', fn(text: String) -> String! {
+    let v: core_v1.TopologySelectorTerm = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("TopologySpreadConstraint", '{"labelSelector":{},"matchLabelKeys":["a"],"maxSkew":7,"minDomains":7,"nodeAffinityPolicy":"Honor","nodeTaintsPolicy":"Honor","topologyKey":"a","whenUnsatisfiable":"DoNotSchedule"}', fn(text: String) -> String! {
+    let v: core_v1.TopologySpreadConstraint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("TypedLocalObjectReference", '{"apiGroup":"a","kind":"a","name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.TypedLocalObjectReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("TypedObjectReference", '{"apiGroup":"a","kind":"a","name":"a","namespace":"a"}', fn(text: String) -> String! {
+    let v: core_v1.TypedObjectReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Volume", '{"awsElasticBlockStore":{},"azureDisk":{},"azureFile":{},"cephfs":{},"cinder":{},"configMap":{},"csi":{},"downwardAPI":{},"emptyDir":{},"ephemeral":{},"fc":{},"flexVolume":{},"flocker":{},"gcePersistentDisk":{},"gitRepo":{},"glusterfs":{},"hostPath":{},"image":{},"iscsi":{},"name":"a","nfs":{},"persistentVolumeClaim":{},"photonPersistentDisk":{},"portworxVolume":{},"projected":{},"quobyte":{},"rbd":{},"scaleIO":{},"secret":{},"storageos":{},"vsphereVolume":{}}', fn(text: String) -> String! {
+    let v: core_v1.Volume = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeDevice", '{"devicePath":"a","name":"a"}', fn(text: String) -> String! {
+    let v: core_v1.VolumeDevice = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeHealthCondition", '{"message":"a","reason":"a","status":"a"}', fn(text: String) -> String! {
+    let v: core_v1.VolumeHealthCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeHealthStatus", '{"healthConditions":[{}],"lastTransitionTime":"2026-12-17T09:00:00Z"}', fn(text: String) -> String! {
+    let v: core_v1.VolumeHealthStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeMount", '{"bindMountOptions":["a"],"mountPath":"a","mountPropagation":"None","name":"a","readOnly":true,"recursiveReadOnly":"a","subPath":"a","subPathExpr":"a"}', fn(text: String) -> String! {
+    let v: core_v1.VolumeMount = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeMountStatus", '{"mountPath":"a","name":"a","readOnly":true,"recursiveReadOnly":"a","volumeStatus":{}}', fn(text: String) -> String! {
+    let v: core_v1.VolumeMountStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeNodeAffinity", '{"required":{}}', fn(text: String) -> String! {
+    let v: core_v1.VolumeNodeAffinity = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeProjection", '{"clusterTrustBundle":{},"configMap":{},"downwardAPI":{},"podCertificate":{},"secret":{},"serviceAccountToken":{}}', fn(text: String) -> String! {
+    let v: core_v1.VolumeProjection = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeResourceRequirements", '{"limits":{"a":"a"},"requests":{"a":"a"}}', fn(text: String) -> String! {
+    let v: core_v1.VolumeResourceRequirements = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VolumeStatus", '{"image":{}}', fn(text: String) -> String! {
+    let v: core_v1.VolumeStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("VsphereVirtualDiskVolumeSource", '{"fsType":"a","storagePolicyID":"a","storagePolicyName":"a","volumePath":"a"}', fn(text: String) -> String! {
+    let v: core_v1.VsphereVirtualDiskVolumeSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WeightedPodAffinityTerm", '{"podAffinityTerm":{},"weight":7}', fn(text: String) -> String! {
+    let v: core_v1.WeightedPodAffinityTerm = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WindowsSecurityContextOptions", '{"gmsaCredentialSpec":"a","gmsaCredentialSpecName":"a","hostProcess":true,"runAsUserName":"a"}', fn(text: String) -> String! {
+    let v: core_v1.WindowsSecurityContextOptions = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_they_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.config_maps().target.kind.resource, "configmaps")
+  assert_eq(c.endpoints().target.kind.resource, "endpoints")
+  assert_eq(c.events().target.kind.resource, "events")
+  assert_eq(c.limit_ranges().target.kind.resource, "limitranges")
+  assert_eq(c.namespaces().target.kind.resource, "namespaces")
+  assert_eq(c.nodes().target.kind.resource, "nodes")
+  assert_eq(c.persistent_volumes().target.kind.resource, "persistentvolumes")
+  assert_eq(c.persistent_volume_claims().target.kind.resource, "persistentvolumeclaims")
+  assert_eq(c.pods().target.kind.resource, "pods")
+  assert_eq(c.replication_controllers().target.kind.resource, "replicationcontrollers")
+  assert_eq(c.resource_quotas().target.kind.resource, "resourcequotas")
+  assert_eq(c.secrets().target.kind.resource, "secrets")
+  assert_eq(c.services().target.kind.resource, "services")
+  assert_eq(c.service_accounts().target.kind.resource, "serviceaccounts")
+}

@@ -1,0 +1,63 @@
+/*
+  orders.bx: puts a small shop in a cluster, changes it, and looks at it. It runs
+  against a pretend cluster in this program's memory, so it needs nothing:
+
+    binx run orders.bx
+
+  For your own cluster, take `kubernetes.connect()` instead of the pretend one.
+*/
+
+import kubernetes
+import kubernetes.{Deployment}
+
+let SHOP = "
+apiVersion: v1
+kind: Namespace
+metadata: \{name: montreal\}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: \{name: menu, namespace: montreal\}
+data: \{latte: '5.25', croissant: '3.75'\}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: \{name: orders, namespace: montreal, labels: \{app: orders\}\}
+spec:
+  replicas: 2
+  selector: \{matchLabels: \{app: orders\}\}
+  template:
+    metadata: \{labels: \{app: orders\}\}
+    spec:
+      containers:
+      - \{name: web, image: 'registry.example.com/orders:1.4.2'\}
+"
+
+fn main() -> ! {
+  let cluster = kubernetes.pretend()?.cluster().in_namespace("montreal")
+
+  // A whole file, as `kubectl apply` does.
+  for one in cluster.apply_yaml(SHOP) {
+    print("{one.kind} {one.name}")
+  }
+
+  // Changes one, starting again when somebody else was quicker.
+  let after = cluster.deployments().change("orders", fn(d: Deployment) -> Deployment! {
+    var next = d
+    next.spec.replicas = 3
+    next.spec.template.spec.containers[0].image = "registry.example.com/orders:1.5.0"
+    next
+  })
+  print("{after.metadata.name}: {after.spec.replicas ?? 0} copies of {after.spec.template.spec.containers[0].image}")
+
+  // One that isn't there says so.
+  let tea = cluster.config_maps().find("tea")
+  match tea {
+    some(_) -> print("tea!")
+    none -> print("no config map called tea")
+  }
+  cluster.pods().get("nobody") catch NotFound(e) {
+    print(e.message)
+    return
+  }
+}

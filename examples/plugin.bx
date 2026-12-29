@@ -1,0 +1,29 @@
+/*
+  plugin.bx: connects with a kubeconfig that names a program to get a token, as those of
+  Amazon's, Google's and Microsoft's clusters do. The package runs no program by itself:
+  this one decides which ones may run.
+
+    binx run plugin.bx
+*/
+
+import command
+import kubernetes
+import kubernetes.{Finding, Plugin}
+
+let ALLOWED = ["aws", "gke-gcloud-auth-plugin", "kubelogin"]
+
+fn run_plugin(p: Plugin) -> String! {
+  if not ALLOWED.contains(p.command) {
+    return Forbidden("this program doesn't run {p.command}")
+  }
+  var c = command.new(p.command).args(p.args)
+  for name in p.env.keys() {
+    c = c.env(name, p.env[name] ?? "")
+  }
+  c.run()?.check()?.output()
+}
+
+fn main() -> ! {
+  let cluster = kubernetes.connect_with(Finding(run_plugin: run_plugin))
+  print("Kubernetes {cluster.version()?.gitVersion}, as {cluster.who_am_i()?.username}")
+}

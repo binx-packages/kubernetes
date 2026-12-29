@@ -1,0 +1,84 @@
+/*
+  bench/speed.bx: the work that is timed, the same as in go/ and rust/. Each line is
+  what|who|milliseconds|answer; run.sh puts them together.
+*/
+
+import kubernetes
+import kubernetes.{ConfigMap, Keeping, News, Pod}
+import os
+import shared
+import time
+
+fn say(what: String, start: Int, answer: Int) {
+  let us = (time.now_ns() - start) / 1_000
+  print("{what}|kubernetes|{us.to_float() / 1_000.0}|{answer}")
+}
+
+fn restarts(p: Pod) -> Int {
+  p.status.containerStatuses[0].restartCount
+}
+
+fn get(maps: kubernetes.Api[ConfigMap]) -> Int {
+  let m = maps.get("menu") ?? panic("no menu")
+  m.data.len()
+}
+
+fn many(maps: kubernetes.Api[ConfigMap], sums: Channel[Int]) {
+  var sum = 0
+  for _ in 0..1_000 {
+    sum += get(maps)
+  }
+  sums.send(sum)
+}
+
+fn main() -> ! {
+  let cluster = kubernetes.at(os.args().first() ?? "")
+  let maps = cluster.config_maps()
+  let _ = get(maps)
+
+  for _ in 0..3 {
+    let start = time.now_ns()
+    var sum = 0
+    for p in cluster.pods().page_size(0).list() {
+      sum += restarts(p)
+    }
+    say("a list of 5,000 pods", start, sum)
+  }
+
+  let watched = time.now_ns()
+  let count = shared.number(0)
+  let sum = shared.number(0)
+  let done: Channel[Bool] = channel(1)
+  let store = cluster.in_namespace("busy").pods().store_with(Keeping(on_news: fn(n: News[Pod]) {
+    let p = match n {
+      Added(p) -> p
+      Updated(_, p) -> p
+      Removed(p) -> p
+    }
+    let _ = sum.add(restarts(p))
+    if count.add(1) == 20_000 {
+      done.send(true)
+    }
+  }))
+  let _ = done.receive()
+  say("20,000 changes kept in memory", watched, sum.get())
+  store.stop()
+
+  let single = time.now_ns()
+  var one = 0
+  for _ in 0..2_000 {
+    one += get(maps)
+  }
+  say("2,000 small calls, one after another", single, one)
+
+  let together = time.now_ns()
+  let sums: Channel[Int] = channel(16)
+  for _ in 0..16 {
+    spawn many(maps, sums)
+  }
+  var total = 0
+  for _ in 0..16 {
+    total += sums.receive() ?? 0
+  }
+  say("16,000 small calls, 16 at once", together, total)
+}

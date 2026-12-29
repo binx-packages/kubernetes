@@ -105,6 +105,11 @@ fn test_texts_with_quotes_and_brackets_stay_whole() {
   assert_eq(tidy.without_nothing(text), text)
 }
 
+fn test_a_quote_that_starts_nothing() {
+  assert_eq(mend.key_start("abc\"", 3), -1)
+  assert_eq(mend.key_start("a\"bc\"", 4), 1)
+}
+
 fn test_moments_with_six_decimals() {
   let one = fn(moment: String) => tidy.tidy("\{\"spec\":\{\"renewTime\":\"{moment}\"\}\}", kind()).split("\"")[5]
   assert_eq(one("2026-12-17T01:02:03Z"), "2026-12-17T01:02:03.000000Z")

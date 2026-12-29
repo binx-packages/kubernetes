@@ -1,5 +1,6 @@
 import resources.core_v1
 import calls.access.{Person, Question}
+import calls.kind.{Kind}
 import calls.values.{Applying, FileResult}
 import cluster.cluster
 import http
@@ -73,6 +74,7 @@ fn test_a_whole_file_is_applied_and_deleted() -> ! {
 
   assert_eq(told(c.delete_yaml(CAFE)), ["ConfigMap /menu", "Deployment montreal/shop", "Namespace /montreal"])
   assert_eq(c.delete_yaml(CAFE).len(), 0)
+  assert_eq(c.delete_yaml(ONE).len(), 0)
 }
 
 fn test_a_file_with_settings() -> ! {
@@ -139,6 +141,25 @@ fn test_values_of_a_kind_with_a_type() -> ! {
   // Metadata that isn't as it should be still has a name.
   assert_eq(values.meta_of(jsonvalue.parse('{"metadata":{"name":"a","namespace":"b","labels":7}}')).namespace, "b")
   assert_eq(values.meta_of(jsonvalue.Null).name, "")
+}
+
+fn test_following_values() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().resource("v1", "ConfigMap")
+  let w = maps.watch()
+  let _ = w.changes.receive_within(5_000)
+  let _ = maps.create(jsonvalue.parse('{"metadata":{"name":"menu"}}'))
+  match w.changes.receive_within(5_000) {
+    Message(change) -> match change {
+      Applied(v) -> assert_eq(values.meta_of(v).name, "menu")
+      _ -> assert(false)
+    }
+    _ -> assert(false)
+  }
+
+  // A list that says nothing about itself.
+  let bare = helping.answering(fn(_req: http.Request) => helping.json(200, '{"items":[{"kind":"Tea"}]}'))
+  assert_eq(bare.values(Kind(version: "v1", kind: "Tea", resource: "teas")).list()?.len(), 1)
 }
 
 fn test_what_a_cluster_has() -> ! {

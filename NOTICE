@@ -1,0 +1,14 @@
+kubernetes, a BinX package
+Copyright 2026 Israel Pereira and the BinX contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The files in resources/ and tests/made/, and the exports between the two marks in
+kubernetes.bx, are made by tools/resources.bx from the description of Kubernetes' API
+(api/openapi-spec/swagger.json of https://github.com/kubernetes/kubernetes, release
+v1.38.0), Copyright The Kubernetes Authors, licensed under the Apache License, Version
+2.0. They hold the names of its types and fields, and no text of its documentation. The
+values in tools/choices.txt come from the same description.
+
+Kubernetes is a registered trademark of The Linux Foundation. This package isn't made,
+checked or approved by the Kubernetes project.

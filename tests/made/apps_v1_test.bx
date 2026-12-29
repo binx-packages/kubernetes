@@ -1,0 +1,120 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.apps_v1
+import tests.helping
+
+fn test_every_type_of_apps_v1() -> ! {
+  helping.both_ways("DaemonSet", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetSpec", '{"minReadySeconds":7,"revisionHistoryLimit":7,"selector":{},"template":{},"updateStrategy":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetStatus", '{"collisionCount":7,"conditions":[{}],"currentNumberScheduled":7,"desiredNumberScheduled":7,"numberAvailable":7,"numberMisscheduled":7,"numberReady":7,"numberUnavailable":7,"observedGeneration":7,"updatedNumberScheduled":7}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetUpdateStrategy", '{"rollingUpdate":{},"type":"RollingUpdate"}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetUpdateStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Deployment", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.Deployment = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","lastUpdateTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentSchedulingConfiguration", '{"disruptionMode":{},"resourceClaims":[{}],"schedulingConstraints":{},"schedulingPolicy":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentSchedulingConfiguration = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentSpec", '{"minReadySeconds":7,"paused":true,"progressDeadlineSeconds":7,"replicas":7,"revisionHistoryLimit":7,"scheduling":{},"selector":{},"strategy":{},"template":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentStatus", '{"availableReplicas":7,"collisionCount":7,"conditions":[{}],"observedGeneration":7,"readyReplicas":7,"replicas":7,"terminatingReplicas":7,"unavailableReplicas":7,"updatedReplicas":7}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentStrategy", '{"rollingUpdate":{},"type":"RollingUpdate"}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSet", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSetCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSetCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSetSpec", '{"minReadySeconds":7,"replicas":7,"selector":{},"template":{}}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSetStatus", '{"availableReplicas":7,"conditions":[{}],"fullyLabeledReplicas":7,"observedGeneration":7,"readyReplicas":7,"replicas":7,"terminatingReplicas":7}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RollingUpdateDaemonSet", '{"maxSurge":"a","maxUnavailable":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.RollingUpdateDaemonSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RollingUpdateDeployment", '{"maxSurge":"a","maxUnavailable":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.RollingUpdateDeployment = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RollingUpdateStatefulSetStrategy", '{"maxUnavailable":"a","partition":7}', fn(text: String) -> String! {
+    let v: apps_v1.RollingUpdateStatefulSetStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSet", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetOrdinals", '{"start":7}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetOrdinals = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetPersistentVolumeClaimRetentionPolicy", '{"whenDeleted":"Retain","whenScaled":"Retain"}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetPersistentVolumeClaimRetentionPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetSpec", '{"minReadySeconds":7,"ordinals":{},"persistentVolumeClaimRetentionPolicy":{},"podManagementPolicy":"OrderedReady","replicas":7,"revisionHistoryLimit":7,"selector":{},"serviceName":"a","template":{},"updateStrategy":{},"volumeClaimTemplates":[{}]}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetStatus", '{"availableReplicas":7,"collisionCount":7,"conditions":[{}],"currentReplicas":7,"currentRevision":"a","observedGeneration":7,"readyReplicas":7,"replicas":7,"updateRevision":"a","updatedReplicas":7}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetUpdateStrategy", '{"rollingUpdate":{},"type":"RollingUpdate"}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetUpdateStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_they_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.daemon_sets().target.kind.resource, "daemonsets")
+  assert_eq(c.deployments().target.kind.resource, "deployments")
+  assert_eq(c.replica_sets().target.kind.resource, "replicasets")
+  assert_eq(c.stateful_sets().target.kind.resource, "statefulsets")
+}

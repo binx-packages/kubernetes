@@ -1,0 +1,109 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.autoscaling_v2
+import tests.helping
+
+fn test_every_type_of_autoscaling_v2() -> ! {
+  helping.both_ways("ContainerResourceMetricSource", '{"container":"a","name":"a","target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ContainerResourceMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerResourceMetricStatus", '{"container":"a","current":{},"name":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ContainerResourceMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CrossVersionObjectReference", '{"apiVersion":"a","kind":"a","name":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.CrossVersionObjectReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ExternalMetricSource", '{"metric":{},"target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ExternalMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ExternalMetricStatus", '{"current":{},"metric":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ExternalMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HPAScalingPolicy", '{"periodSeconds":7,"type":"Pods","value":7}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HPAScalingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HPAScalingRules", '{"policies":[{}],"selectPolicy":"Max","stabilizationWindowSeconds":7,"tolerance":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HPAScalingRules = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscaler", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscaler = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerBehavior", '{"scaleDown":{},"scaleUp":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerBehavior = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","observedGeneration":7,"reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerSpec", '{"behavior":{},"maxReplicas":7,"metrics":[{}],"minReplicas":7,"scaleTargetRef":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerStatus", '{"conditions":[{}],"currentMetrics":[{}],"currentReplicas":7,"desiredReplicas":7,"lastScaleTime":"2026-12-17T09:00:00Z","observedGeneration":7}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricIdentifier", '{"name":"a","selector":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricIdentifier = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricSpec", '{"containerResource":{},"external":{},"object":{},"pods":{},"resource":{},"type":"Resource"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricStatus", '{"containerResource":{},"external":{},"object":{},"pods":{},"resource":{},"type":"Resource"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricTarget", '{"averageUtilization":7,"averageValue":"a","type":"Utilization","value":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricTarget = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricValueStatus", '{"averageUtilization":7,"averageValue":"a","value":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricValueStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectMetricSource", '{"describedObject":{},"metric":{},"target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ObjectMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectMetricStatus", '{"current":{},"describedObject":{},"metric":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ObjectMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodsMetricSource", '{"metric":{},"target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.PodsMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodsMetricStatus", '{"current":{},"metric":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.PodsMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceMetricSource", '{"name":"a","target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ResourceMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceMetricStatus", '{"current":{},"name":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ResourceMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_they_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.horizontal_pod_autoscalers().target.kind.resource, "horizontalpodautoscalers")
+}

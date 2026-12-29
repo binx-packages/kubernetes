@@ -1,0 +1,102 @@
+import cluster.cluster.{Ask}
+import http
+import resources.core_v1.{ConfigMap}
+import resources.meta_v1.{ObjectMeta}
+import calls.values
+import testing.pretend.{Pretend, Pretending}
+import time
+
+fn why(got: !) -> String {
+  match got {
+    ok -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn test_a_token_is_asked_for() -> ! {
+  let there = pretend.pretend_with(Pretending(token: "sesame"))
+  assert_eq(there.cluster().config_maps().list().len(), 0)
+  let nobody = cluster.at("http://127.0.0.1:{there.port}")
+  let refused: String! = asked(nobody, "/api/v1/pods")
+  match refused {
+    ok(_) -> assert(false)
+    err(Unauthorized) -> {}
+    err(_) -> assert(false)
+  }
+}
+
+fn asked(c: cluster.Cluster, path: String) -> String! {
+  c.ask(Ask(path: path))?.body
+}
+
+fn test_what_is_put_there_has_to_be_a_resource() -> ! {
+  let there = pretend.pretend()
+  assert_eq(why(there.set("\{apiVersion: v1, kind: Teapot, metadata: \{name: a\}\}")), "a pretend cluster has no Teapot in v1, or it has no name")
+  assert(why(there.set("a: [")) != "it worked")
+  there.set("---\n---\n")
+}
+
+fn test_a_failure_with_a_moment_to_wait() -> ! {
+  let there = pretend.pretend()
+  there.fail(429, "TooManyRequests", "slowly", 1, 1)
+  let start = time.now_ms()
+  assert_eq(there.cluster().config_maps().list().len(), 0)
+  assert(time.now_ms() - start >= 900)
+}
+
+fn test_a_bookmark_reaches_a_watch() -> ! {
+  let there = pretend.pretend()
+  let lines: Channel[String] = channel()
+  spawn listen(there.port, lines)
+  assert(there.requests().len() >= 0)
+  while there.requests().len() == 0 {
+    time.sleep(2)
+  }
+  time.sleep(50)
+  there.bookmark()
+  let got = lines.receive() ?? ""
+  assert(got.contains('"type":"BOOKMARK"'))
+}
+
+// A watch that asks for bookmarks and ends by itself after a second.
+fn listen(port: Int, lines: Channel[String]) {
+  let got = http.get("http://127.0.0.1:{port}/api/v1/pods?watch=true&allowWatchBookmarks=true&timeoutSeconds=1") catch e {
+    lines.send(e.message)
+    return
+  }
+  lines.send(got.body)
+}
+
+fn test_it_ends_when_it_is_told_to() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().with_attempts(1).config_maps()
+  let _ = maps.create(ConfigMap(metadata: ObjectMeta(name: "a")))
+  there.stop()
+  let after: List[ConfigMap]! = maps.list()
+  match after {
+    ok(_) -> assert(false)
+    err(_) -> {}
+  }
+}
+
+fn test_it_ends_with_who_asked_for_it() -> ! {
+  let out: Channel[Pretend] = channel(1)
+  spawn briefly(out)
+  let there = out.receive() ?? panic("no cluster")
+  let c = there.cluster().with_attempts(1)
+  while c.is_ready() {
+    time.sleep(2)
+  }
+  assert(there.over.get() > 0)
+}
+
+fn briefly(out: Channel[Pretend]) {
+  out.send(pretend.pretend() ?? panic("no cluster"))
+}
+
+fn test_the_last_lines() {
+  assert_eq(pretend.last_lines("a\nb\nc\n", 2), "b\nc\n")
+  assert_eq(pretend.last_lines("a\nb\nc", 2), "b\nc")
+  assert_eq(pretend.last_lines("a\nb", 9), "a\nb")
+  assert_eq(pretend.last_lines("a\nb", -1), "a\nb")
+}

@@ -371,10 +371,7 @@ type Api[T] {
         none -> false
       }
     })
-    match found {
-      some(v) -> v
-      none -> NotFound("{self.target.kind.kind} {name} is gone")
-    }
+    found ?? panic("kubernetes: `wanted` said yes to nothing")
   }
 
   // Waits at most `ms` until there's none of that name.

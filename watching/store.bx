@@ -43,6 +43,10 @@ type Store[T] {
   // When the last thing was heard from the cluster, in milliseconds.
   private heard: shared.Number
   private namespace: String
+  // Who else hears the news.
+  private listeners: shared.Table[Int, fn(News[T])]
+  private numbers: shared.Number
+  private shape: Form[T]
   private keeper: Process
   private guard: Process
 
@@ -105,6 +109,31 @@ type Store[T] {
     out
   }
 
+  /*
+    Calls `give` for each piece of news from now on, after one `Added` for each that is
+    there: so several parts of a program share one store. Gives how to end it.
+
+    What changes while this starts may be told twice. `give` is called by the process
+    that keeps the store: keep it short.
+  */
+  fn listen(self, give: fn(News[T])) -> fn() {
+    let all = self.listeners
+    let number = self.numbers.add(1)
+    all.put(number, give)
+    for one in self.list() {
+      give(Added(one))
+    }
+    fn() {
+      let _ = all.forget(number)
+    }
+  }
+
+  // The metadata of one of them.
+  fn meta(self, item: T) -> ObjectMeta {
+    let of = self.shape.meta
+    of(item)
+  }
+
   // How long ago the cluster was heard, in milliseconds.
   fn age_ms(self) -> Int {
     time.now_ms() - self.heard.get()
@@ -127,14 +156,15 @@ fn start[T](target: Target, shape: Form[T], how: Keeping[T]) -> Store[T]! {
   let items: shared.Table[String, T] = shared.table()
   let index: shared.Table[String, List[String]] = shared.table()
   let heard = shared.number(0)
+  let listeners: shared.Table[Int, fn(News[T])] = shared.table()
   let ready: Channel[!] = channel(1)
-  let keeper = spawn keep(target, shape, how, Work(items, index, heard, shape, how), ready)
+  let keeper = spawn keep(target, shape, how, Work(items, index, heard, listeners, shape, how), ready)
   let guard = spawn stream.ends_with(process.current(), keeper)
   let first: ! = match ready.receive_within(how.start_ms) {
     Message(said) -> said
     _ -> Unavailable("the first list of {target.kind.resource} took longer than {how.start_ms} ms")
   }
-  let store = Store(items, index, heard, target.place(), keeper, guard)
+  let store = Store(items, index, heard, target.place(), listeners, shared.number(0), shape, keeper, guard)
   first catch e {
     store.stop()
     return e
@@ -146,6 +176,7 @@ private type Work[T] {
   items: shared.Table[String, T]
   index: shared.Table[String, List[String]]
   heard: shared.Number
+  listeners: shared.Table[Int, fn(News[T])]
   shape: Form[T]
   how: Keeping[T]
 
@@ -212,6 +243,12 @@ private type Work[T] {
     match self.how.on_news {
       some(f) -> f(news)
       none -> {}
+    }
+    for number in self.listeners.keys() {
+      match self.listeners.get(number) {
+        some(f) -> f(news)
+        none -> {}
+      }
     }
   }
 

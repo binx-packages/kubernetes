@@ -18,9 +18,7 @@ fn send(q: http.Pending, method: String, address: String, proxy: String, server_
   let u = http.parse_url(address)
   let link = dial(q, u, proxy, server_name)
   let deadline = time.now_ms() + q.timeout_ms
-  let sent = link.link_write(head(q, method, u).to_bytes() + q.body, q.timeout_ms) catch _ {
-    false
-  }
+  let sent = link.link_write(head(q, method, u).to_bytes() + q.body, q.timeout_ms) ?? false
   if not sent {
     link.link_close()
     return Unavailable("{u.host}:{u.port} closed the connection without answering")

@@ -1,0 +1,70 @@
+/*
+  cafes.bx: a controller for a kind of its own. For each `Cafe` it keeps a config map
+  with the menu, and writes in the status how many things are on it.
+
+    binx run cafes.bx
+
+  It runs against a pretend cluster, and ends after a moment. A real one takes
+  `kubernetes.connect()`, tells the cluster about the kind with `define`, and calls
+  `run()`, which goes on until the program is stopped.
+*/
+
+import kubernetes
+import kubernetes.{Api, Cluster, ConfigMap, Described, Next, ObjectMeta, Pretending, Resource, Rule}
+import time
+
+#[Described(description: "A coffee shop")]
+type CafeSpec {
+  #[Rule(description: "What is sold, with its price", required: true)]
+  menu: Map[String, String] = {}
+}
+
+type CafeStatus {
+  items: Int = 0
+}
+
+#[Resource(group: "cafe.example.com", version: "v1", resource: "cafes")]
+type Cafe {
+  metadata: ObjectMeta = ObjectMeta()
+  spec: CafeSpec = CafeSpec()
+  status: CafeStatus = CafeStatus()
+}
+
+// Makes things as they should be for one café. It may be called at any time.
+fn look(cluster: Cluster, cafes: Api[Cafe], cafe: Cafe) -> Next! {
+  let menu = ConfigMap(metadata: ObjectMeta(
+    name: "{cafe.metadata.name}-menu",
+    namespace: cafe.metadata.namespace,
+    ownerReferences: [cafes.owner(cafe)],
+  ))
+  let _ = cluster.config_maps().create_or_change(menu, fn(m: ConfigMap) -> ConfigMap! {
+    var next = m
+    next.data = cafe.spec.menu
+    next
+  })
+  let _ = cafes.in_namespace(cafe.metadata.namespace).status().merge(cafe.metadata.name, {"status": {"items": cafe.spec.menu.len()}})
+  print("{cafe.metadata.name}: {cafe.spec.menu.len()} things on the menu")
+  kubernetes.Done
+}
+
+fn main() -> ! {
+  let kind = Cafe.on(kubernetes.at("http://localhost")).target.kind
+  let cluster = kubernetes.pretend_with(Pretending(kinds: [kind]))?.cluster()
+  let cafes = Cafe.on(cluster).everywhere()
+
+  let running = kubernetes.controller(cafes, fn(c: Cafe) => look(cluster, cafes, c))
+    .owns(cluster.config_maps().everywhere())
+    .only_when_wanted_state_changes()
+    .on_trouble(fn(name: String, e: Error) { print("{name}: {e.message}") })
+    .start()
+
+  let _ = Cafe.on(cluster).create(Cafe(ObjectMeta(name: "plateau"), CafeSpec({"latte": "5.25", "croissant": "3.75"})))
+  time.sleep(300)
+
+  // Somebody deletes what it made: it makes it again.
+  cluster.config_maps().delete("plateau-menu")
+  time.sleep(300)
+  print("latte: {cluster.config_maps().get("plateau-menu")?.data["latte"] ?? "?"} $")
+  print("on the menu: {Cafe.on(cluster).get("plateau")?.status.items}")
+  running.stop()
+}

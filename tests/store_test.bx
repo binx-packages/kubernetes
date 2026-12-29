@@ -107,11 +107,38 @@ fn test_what_changed_during_a_gap() -> ! {
   assert_eq(s.len(), 3)
 }
 
+fn test_several_parts_of_a_program_share_a_store() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a", "1"))
+  let s = maps.store()
+  let heard: Channel[String] = channel()
+  let stop = s.listen(fn(n: News[ConfigMap]) {
+    heard.send(match n {
+      Added(m) -> "+{m.metadata.name}"
+      Updated(_, m) -> "~{m.metadata.name}"
+      Removed(m) -> "-{s.meta(m).name}"
+    })
+  })
+  assert_eq(heard.receive(), "+a")
+  let _ = maps.create(map("b", "1"))
+  assert_eq(heard.receive(), "+b")
+  stop()
+  maps.delete("a")
+  while s.len() == 2 {
+    time.sleep(2)
+  }
+  match heard.receive_within(20) {
+    TimedOut -> {}
+    _ -> assert(false)
+  }
+}
+
 fn test_everything_again_takes_out_what_is_gone() -> ! {
   // Without a network: the store's own rules.
   let c = pretend.pretend()?.cluster()
   let maps = c.config_maps()
-  let w = store.Work(shared.table(), shared.table(), shared.number(0), maps.form, Keeping())
+  let w = store.Work(shared.table(), shared.table(), shared.number(0), shared.table(), maps.form, Keeping())
   w.take(stream.Everything([map("a", "1"), map("b", "1")]))
   w.take(stream.Everything([map("b", "2")]))
   assert_eq(w.items.keys(), ["b"])

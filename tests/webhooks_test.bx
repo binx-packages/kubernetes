@@ -1,4 +1,5 @@
 import base64
+import calls.access.{Person}
 import calls.api.{Resource}
 import cluster.cluster
 import http
@@ -67,12 +68,12 @@ fn test_a_cluster_is_told_about_a_kind() -> ! {
   let there = pretend.pretend()
   let c = there.cluster()
   let kind = Espresso.on(c).target.kind
-  let d = Definition(EspressoSpec.schema(), Topping.schema(), ["esp"], ["all"], [Column("Shots", ".spec.shots", "integer")], ".spec.shots", ".status.shots")
+  let d = Definition(EspressoSpec.schema(), Topping.schema(), ["esp"], ["all"], [Column("Shots", ".spec.shots", "integer"), Column("Milk", ".spec.milk")], ".spec.shots", ".status.shots")
   let m = definitions.manifest(kind, d)
   assert_eq(at(m, "metadata.name"), '"espressos.cafe.example.com"')
   assert_eq(at(m, "spec.names"), '{"kind":"Espresso","listKind":"EspressoList","plural":"espressos","singular":"espresso","shortNames":["esp"],"categories":["all"]}')
   assert_eq(at(m, "spec.versions[0].subresources"), '{"status":{},"scale":{"specReplicasPath":".spec.shots","statusReplicasPath":".status.shots"}}')
-  assert_eq(at(m, "spec.versions[0].additionalPrinterColumns"), '[{"name":"Shots","type":"integer","jsonPath":".spec.shots"}]')
+  assert_eq(at(m, "spec.versions[0].additionalPrinterColumns"), '[{"name":"Shots","type":"integer","jsonPath":".spec.shots"},{"name":"Milk","type":"string","jsonPath":".spec.milk"}]')
 
   // A pretend cluster never says that it's there by itself.
   let ended: ! = c.define(kind, Definition(EspressoSpec.schema()), 50)
@@ -142,9 +143,28 @@ fn test_another_one_instead() -> ! {
 fn test_a_request_that_is_not_a_clusters() -> ! {
   let pods = cluster.at("http://localhost:1")?.pods()
   let never = fn(_a: Admission[Pod]) -> Verdict[Pod]! { admission.Allow }
-  for body in ["words", "\{\}", '{"request":{"uid":"u","operation":"DANCE"}}', '{"request":{"uid":"u","object":{"metadata":7}}}'] {
+  for body in ["words", "\{\}", '{"request":{"operation":"CREATE"}}', '{"request":{"uid":"u","operation":"DANCE"}}', '{"request":{"uid":"u","object":{"metadata":7}}}'] {
     assert_eq(admit(pods, http.incoming("POST", "/").with_body(body, "application/json"), never).code, 400)
   }
+}
+
+// ================================================================ tokens
+
+fn test_whose_token_it_is() {
+  let ask = fn(body: String) => http.incoming("POST", "/token").with_body(body, "application/json")
+  let who = fn(token: String, audiences: List[String]) -> Person?! {
+    match token {
+      "good" -> return Person("ada", "7", audiences)
+      "bad" -> return none
+      _ -> return Unavailable("the list is away")
+    }
+  }
+  let start = '{"apiVersion":"authentication.k8s.io/v1","kind":"TokenReview","status":'
+  let good = admission.authenticate(ask('{"spec":{"token":"good","audiences":["cafe"]}}'), who)
+  assert_eq(good.body, start + '{"authenticated":true,"user":{"username":"ada","uid":"7","groups":["cafe"]},"audiences":["cafe"]}}')
+  assert_eq(admission.authenticate(ask('{"spec":{"token":"bad"}}'), who).body, start + '{"authenticated":false}}')
+  assert_eq(admission.authenticate(ask('{"spec":{"token":"odd"}}'), who).body, start + '{"authenticated":false,"error":"the list is away"}}')
+  assert_eq(admission.authenticate(ask("words"), who).code, 400)
 }
 
 // ================================================================ versions

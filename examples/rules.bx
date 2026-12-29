@@ -1,0 +1,42 @@
+/*
+  rules.bx: a web server that a cluster asks before it keeps a pod: an image needs a
+  version, and every pod gets the label of its team.
+
+    binx run rules.bx
+
+  It asks itself once here. In a cluster it's served over TLS, `serve_tls`, and a
+  ValidatingWebhookConfiguration or a MutatingWebhookConfiguration names it.
+*/
+
+import http
+import kubernetes
+import kubernetes.{Admission, Cluster, Pod, Verdict}
+
+fn decide(asked: Admission[Pod]) -> Verdict[Pod]! {
+  var pod = match asked.item {
+    some(p) -> p
+    none -> return kubernetes.Allow
+  }
+  for c in pod.spec.containers {
+    if not c.image.contains(":") or c.image.ends_with(":latest") {
+      return kubernetes.Deny("{c.name}: say which version of {c.image}")
+    }
+  }
+  if pod.metadata.labels.has("team") {
+    return kubernetes.Allow
+  }
+  pod.metadata.labels["team"] = asked.namespace
+  kubernetes.Instead(pod)
+}
+
+fn routes(cluster: Cluster) -> http.Routes {
+  http.routes().post("/pods", fn(req) => kubernetes.admit(cluster.pods(), req, decide))
+}
+
+fn main() -> ! {
+  let app = routes(kubernetes.pretend()?.cluster())
+  for image in ["nginx", "nginx:1.29"] {
+    let body = "\{\"request\":\{\"uid\":\"1\",\"operation\":\"CREATE\",\"namespace\":\"montreal\",\"object\":\{\"metadata\":\{\"name\":\"web\"\},\"spec\":\{\"containers\":[\{\"name\":\"web\",\"image\":\"{image}\"\}]\}\}\}\}"
+    print(app.answer(http.incoming("POST", "/pods").with_body(body, "application/json")).body)
+  }
+}

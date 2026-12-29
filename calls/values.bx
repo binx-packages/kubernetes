@@ -17,10 +17,6 @@ import yaml
 
 // ================================================================ a kind without a type
 
-private type WithMeta {
-  metadata: ObjectMeta = ObjectMeta()
-}
-
 private type WithListMeta {
   metadata: ListMeta = ListMeta()
 }

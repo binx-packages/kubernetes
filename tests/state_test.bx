@@ -1,7 +1,7 @@
 import jsonvalue
 import resources.kinds
 import testing.matching
-import testing.state.{Call, Reply, State}
+import testing.state.{Call, Follower, Reply, State}
 
 fn start() -> State {
   State(kinds.known())
@@ -81,6 +81,17 @@ fn test_the_past_has_an_end() {
   assert(s.oldest > 100)
   let old = s.answer(Call("GET", PODS, {"limit": "1", "continue": "100:1"}))
   assert_eq(old.code, 410)
+}
+
+fn test_following_from_the_start() -> ! {
+  var s = start()
+  s.seed(value('{"apiVersion":"v1","kind":"Pod","metadata":{"name":"p"}}'), "default")
+  let lines: Channel[String] = channel()
+  s.follow(PODS, Follower(1, none, {}, false, lines))
+  assert((lines.receive() ?? "").starts_with('{"type":"ADDED","object":{"apiVersion":"v1","kind":"Pod"'))
+  s.unfollow(1)
+  s.unfollow(2)
+  assert_eq(s.followers.len(), 0)
 }
 
 fn test_several_owners() -> ! {

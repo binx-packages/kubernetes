@@ -128,6 +128,7 @@ fn test_one_process_asks_and_the_others_wait() -> ! {
 
 fn test_secrets_do_not_show() {
   let who = Identity(token: "s3cret", user: "ada", password: "hunter2")
+  assert_eq(Credentials(), Credentials("", "", ""))
   assert(not json.encode(Credentials("s3cret")).contains("s3cret"))
   assert_eq(who.user, "ada")
 }

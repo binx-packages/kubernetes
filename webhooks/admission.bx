@@ -149,6 +149,43 @@ private fn reply(kind: String, version: String, response: jsonvalue.Value) -> ht
   http.Response(200, "application/json", all.encode(), [], http.NotStreamed)
 }
 
+// ================================================================ who somebody is
+
+private type TokenSpec {
+  #[Sensitive]
+  token: String = ""
+  audiences: List[String] = []
+}
+
+private type TokenReview {
+  spec: TokenSpec = TokenSpec()
+}
+
+/*
+  Answers a cluster that wants to know whose token this is (`TokenReview`, for its
+  setting --authentication-token-webhook-config-file). `who` gets the token and the
+  names of who it should be for, and gives the person, or none for a token that isn't
+  known. When it fails, the answer is no too, with its message.
+*/
+fn authenticate(req: http.Request, who: fn(String, List[String]) -> Person?!) -> http.Response {
+  let review: TokenReview = json.decode(req.body) ?? TokenReview()
+  if review.spec.token == "" {
+    return http.text("this isn't a request of a cluster").status(400)
+  }
+  let known: Person?! = who(review.spec.token, review.spec.audiences)
+  let no = jsonvalue.object().bool("authenticated", false)
+  let status = match known {
+    ok(some(p)) -> {
+      let user = jsonvalue.object().string("username", p.username).string("uid", p.uid).value("groups", jsonvalue.strings(p.groups)).done()
+      jsonvalue.object().bool("authenticated", true).value("user", user).value("audiences", jsonvalue.strings(review.spec.audiences)).done()
+    }
+    ok(none) -> no.done()
+    err(e) -> no.string("error", e.message).done()
+  }
+  let all = jsonvalue.object().string("apiVersion", "authentication.k8s.io/v1").string("kind", "TokenReview").value("status", status).done()
+  http.Response(200, "application/json", all.encode(), [], http.NotStreamed)
+}
+
 // ================================================================ versions
 
 /*

@@ -1,5 +1,6 @@
 import cluster.cluster.{Ask, Cluster}
 import cluster.identity.{Identity}
+import cluster.wire
 import http
 import net
 import tests.helping
@@ -177,6 +178,21 @@ fn test_a_socks_proxy_that_refuses() -> ! {
 }
 
 // ================================================================ connections that end
+
+fn test_a_server_that_leaves_before_it_has_heard_all() -> ! {
+  let listener = net.listen_on("127.0.0.1", 0)
+  spawn leave(listener)
+  let q = http.request().with_body("x".repeat(20_000_000), "text/plain")
+  assert_eq(why(wire.send(q, "POST", "http://localhost/a", "http://127.0.0.1:{listener.port}", "")), "localhost:80 closed the connection without answering")
+}
+
+// Makes the tunnel, and goes.
+fn leave(listener: net.Listener) {
+  let c = listener.accept() ?? panic("nobody closes it")
+  let _ = c.read_bytes()
+  let _ = c.write("HTTP/1.1 200 OK\r\n\r\n")
+  c.close()
+}
 
 fn test_a_connection_that_ends_without_an_answer() -> ! {
   let s = helping.script([["".to_bytes()]])

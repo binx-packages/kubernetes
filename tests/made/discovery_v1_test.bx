@@ -1,0 +1,45 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.discovery_v1
+import tests.helping
+
+fn test_every_type_of_discovery_v1() -> ! {
+  helping.both_ways("Endpoint", '{"addresses":["a"],"conditions":{},"deprecatedTopology":{"a":"a"},"hints":{},"hostname":"a","nodeName":"a","targetRef":{},"zone":"a"}', fn(text: String) -> String! {
+    let v: discovery_v1.Endpoint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointConditions", '{"ready":true,"serving":true,"terminating":true}', fn(text: String) -> String! {
+    let v: discovery_v1.EndpointConditions = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointHints", '{"forNodes":[{}],"forZones":[{}]}', fn(text: String) -> String! {
+    let v: discovery_v1.EndpointHints = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DiscoveryEndpointPort", '{"appProtocol":"a","name":"a","port":7,"protocol":"TCP"}', fn(text: String) -> String! {
+    let v: discovery_v1.DiscoveryEndpointPort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointSlice", '{"addressType":"IPv4","endpoints":[{}],"metadata":{},"ports":[{}]}', fn(text: String) -> String! {
+    let v: discovery_v1.EndpointSlice = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ForNode", '{"name":"a"}', fn(text: String) -> String! {
+    let v: discovery_v1.ForNode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ForZone", '{"name":"a"}', fn(text: String) -> String! {
+    let v: discovery_v1.ForZone = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_they_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.endpoint_slices().target.kind.resource, "endpointslices")
+}

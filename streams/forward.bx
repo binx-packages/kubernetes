@@ -145,11 +145,12 @@ private fn one(f: Forward, c: net.Conn, target: Target, name: String, port: Int,
       say(tell, e)
       break
     }
-    match data {
-      some(b) -> if not c.write_bytes(b) {
-        break
-      }
-      none -> break
+    let more = match data {
+      some(b) -> c.write_bytes(b)
+      none -> false
+    }
+    if not more {
+      break
     }
   }
   guard.stop()
@@ -165,17 +166,11 @@ private fn close_after(over: Channel[Bool], c: net.Conn, pipe: Pipe) {
 }
 
 private fn upwards(c: net.Conn, pipe: Pipe) {
-  while true {
-    match c.read_bytes() {
-      some(b) -> {
-        let sent = pipe.send(b) catch _ {
-          false
-        }
-        if not sent {
-          return
-        }
-      }
-      none -> break
+  var more = true
+  while more {
+    more = match c.read_bytes() {
+      some(b) -> pipe.send(b) ?? false
+      none -> false
     }
   }
   pipe.close()
