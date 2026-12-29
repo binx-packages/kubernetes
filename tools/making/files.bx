@@ -9,6 +9,9 @@ import tools.making.spec
 let START = "// ---- made by tools/resources.bx: start"
 let END = "// ---- made by tools/resources.bx: end"
 
+// The file with most of the types.
+let LARGEST = "core_v1"
+
 type File {
   name: String
   text: String
@@ -394,6 +397,8 @@ fn make(description: spec.Spec, wanted: List[String], choices: String, release: 
   names.sort()
   var files: List[File] = []
   var tests: List[File] = []
+  var others: List[String] = []
+  var trials: List[String] = []
   var exports: List[String] = []
   for name in names {
     var list = by_file[name] ?? []
@@ -415,10 +420,22 @@ fn make(description: spec.Spec, wanted: List[String], choices: String, release: 
     }
     let body = types.join("\n")
     files.push(File(name, assemble(name, release, body, methods, names)))
-    tests.push(File(name, trial(work, name, release, list, roots)))
+    // One program for the largest file, and one for all of the others: each test file is
+    // a program to build.
+    let trial = trial(work, name, list, roots)
+    if name == LARGEST {
+      tests.push(File(name, assemble_tests(release, [name], [trial])))
+    } else {
+      others.push(name)
+      trials.push(trial)
+    }
     offered.sort()
     exports.push("export resources.{name}.\{{offered.join(", ")}\}")
   }
+  if others.len() > 0 {
+    tests.push(File("others", assemble_tests(release, others, trials)))
+  }
+
   work.enums.sort_by(fn(c) => c.name)
   var enums: List[String] = []
   var offered: List[String] = []
@@ -500,7 +517,7 @@ private fn assemble(name: String, release: String, body: String, methods: List[S
 }
 
 // The test of the types of one file: what comes in goes out as it was.
-private fn trial(work: Work, name: String, release: String, definitions: List[String], roots: Map[String, spec.Root]) -> String {
+private fn trial(work: Work, name: String, definitions: List[String], roots: Map[String, spec.Root]) -> String {
   var parts: List[String] = []
   var places: List[String] = []
   for definition in definitions {
@@ -512,14 +529,24 @@ private fn trial(work: Work, name: String, release: String, definitions: List[St
     }
     parts.push("  helping.both_ways(\"{type_}\", '{sample}', fn(text: String) -> String! \{\n    let v: {name}.{type_} = json.decode(text)\n    json.encode_with_secrets(v)\n  \})\n")
   }
-  "/*\n  Made by tools/resources.bx from Kubernetes' description of its API ({release},\n  Apache-2.0, see NOTICE): don't change it by hand.\n*/\n\n{places.len() == 0 ? "" : "import cluster.cluster\n"}import json\nimport resources.{name}\nimport tests.helping\n\nfn test_every_type_of_{name}() -> ! \{\n{parts.join("")}\}\n{where_they_are(places)}"
+  "fn test_every_type_of_{name}() -> ! \{\n{parts.join("")}\}\n{where_they_are(name, places)}"
 }
 
-private fn where_they_are(places: List[String]) -> String {
+private fn where_they_are(name: String, places: List[String]) -> String {
   if places.len() == 0 {
     return ""
   }
-  "\nfn test_where_they_are() -> ! \{\n  let c = cluster.at(\"http://localhost\")\n{places.join("")}\}\n"
+  "\nfn test_where_those_of_{name}_are() -> ! \{\n  let c = cluster.at(\"http://localhost\")\n{places.join("")}\}\n"
+}
+
+private fn assemble_tests(release: String, names: List[String], trials: List[String]) -> String {
+  let body = trials.join("\n")
+  let far = body.contains("cluster.at(") ? "import cluster.cluster\n" : ""
+  var imports: List[String] = []
+  for name in names {
+    imports.push("import resources.{name}\n")
+  }
+  "/*\n  Made by tools/resources.bx from Kubernetes' description of its API ({release},\n  Apache-2.0, see NOTICE): don't change it by hand.\n*/\n\n{far}import json\n{imports.join("")}import tests.helping\n\n{body}"
 }
 
 // ================================================================ the door

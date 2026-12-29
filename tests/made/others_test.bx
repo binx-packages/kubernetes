@@ -1,0 +1,628 @@
+/*
+  Made by tools/resources.bx from Kubernetes' description of its API (v1.38.0,
+  Apache-2.0, see NOTICE): don't change it by hand.
+*/
+
+import cluster.cluster
+import json
+import resources.apps_v1
+import resources.autoscaling_v2
+import resources.batch_v1
+import resources.certificates_v1
+import resources.coordination_v1
+import resources.discovery_v1
+import resources.meta_v1
+import resources.networking_v1
+import resources.policy_v1
+import resources.rbac_v1
+import resources.scheduling_v1
+import resources.storage_v1
+import tests.helping
+
+fn test_every_type_of_apps_v1() -> ! {
+  helping.both_ways("DaemonSet", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetSpec", '{"minReadySeconds":7,"revisionHistoryLimit":7,"selector":{},"template":{},"updateStrategy":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetStatus", '{"collisionCount":7,"conditions":[{}],"currentNumberScheduled":7,"desiredNumberScheduled":7,"numberAvailable":7,"numberMisscheduled":7,"numberReady":7,"numberUnavailable":7,"observedGeneration":7,"updatedNumberScheduled":7}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DaemonSetUpdateStrategy", '{"rollingUpdate":{},"type":"RollingUpdate"}', fn(text: String) -> String! {
+    let v: apps_v1.DaemonSetUpdateStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Deployment", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.Deployment = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","lastUpdateTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentSchedulingConfiguration", '{"disruptionMode":{},"resourceClaims":[{}],"schedulingConstraints":{},"schedulingPolicy":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentSchedulingConfiguration = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentSpec", '{"minReadySeconds":7,"paused":true,"progressDeadlineSeconds":7,"replicas":7,"revisionHistoryLimit":7,"scheduling":{},"selector":{},"strategy":{},"template":{}}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentStatus", '{"availableReplicas":7,"collisionCount":7,"conditions":[{}],"observedGeneration":7,"readyReplicas":7,"replicas":7,"terminatingReplicas":7,"unavailableReplicas":7,"updatedReplicas":7}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DeploymentStrategy", '{"rollingUpdate":{},"type":"RollingUpdate"}', fn(text: String) -> String! {
+    let v: apps_v1.DeploymentStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSet", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSetCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSetCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSetSpec", '{"minReadySeconds":7,"replicas":7,"selector":{},"template":{}}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ReplicaSetStatus", '{"availableReplicas":7,"conditions":[{}],"fullyLabeledReplicas":7,"observedGeneration":7,"readyReplicas":7,"replicas":7,"terminatingReplicas":7}', fn(text: String) -> String! {
+    let v: apps_v1.ReplicaSetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RollingUpdateDaemonSet", '{"maxSurge":"a","maxUnavailable":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.RollingUpdateDaemonSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RollingUpdateDeployment", '{"maxSurge":"a","maxUnavailable":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.RollingUpdateDeployment = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RollingUpdateStatefulSetStrategy", '{"maxUnavailable":"a","partition":7}', fn(text: String) -> String! {
+    let v: apps_v1.RollingUpdateStatefulSetStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSet", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSet = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetOrdinals", '{"start":7}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetOrdinals = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetPersistentVolumeClaimRetentionPolicy", '{"whenDeleted":"Retain","whenScaled":"Retain"}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetPersistentVolumeClaimRetentionPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetSpec", '{"minReadySeconds":7,"ordinals":{},"persistentVolumeClaimRetentionPolicy":{},"podManagementPolicy":"OrderedReady","replicas":7,"revisionHistoryLimit":7,"selector":{},"serviceName":"a","template":{},"updateStrategy":{},"volumeClaimTemplates":[{}]}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetStatus", '{"availableReplicas":7,"collisionCount":7,"conditions":[{}],"currentReplicas":7,"currentRevision":"a","observedGeneration":7,"readyReplicas":7,"replicas":7,"updateRevision":"a","updatedReplicas":7}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("StatefulSetUpdateStrategy", '{"rollingUpdate":{},"type":"RollingUpdate"}', fn(text: String) -> String! {
+    let v: apps_v1.StatefulSetUpdateStrategy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_apps_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.daemon_sets().target.kind.resource, "daemonsets")
+  assert_eq(c.deployments().target.kind.resource, "deployments")
+  assert_eq(c.replica_sets().target.kind.resource, "replicasets")
+  assert_eq(c.stateful_sets().target.kind.resource, "statefulsets")
+}
+
+fn test_every_type_of_autoscaling_v2() -> ! {
+  helping.both_ways("ContainerResourceMetricSource", '{"container":"a","name":"a","target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ContainerResourceMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ContainerResourceMetricStatus", '{"container":"a","current":{},"name":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ContainerResourceMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CrossVersionObjectReference", '{"apiVersion":"a","kind":"a","name":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.CrossVersionObjectReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ExternalMetricSource", '{"metric":{},"target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ExternalMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ExternalMetricStatus", '{"current":{},"metric":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ExternalMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HPAScalingPolicy", '{"periodSeconds":7,"type":"Pods","value":7}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HPAScalingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HPAScalingRules", '{"policies":[{}],"selectPolicy":"Max","stabilizationWindowSeconds":7,"tolerance":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HPAScalingRules = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscaler", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscaler = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerBehavior", '{"scaleDown":{},"scaleUp":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerBehavior = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","observedGeneration":7,"reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerSpec", '{"behavior":{},"maxReplicas":7,"metrics":[{}],"minReplicas":7,"scaleTargetRef":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HorizontalPodAutoscalerStatus", '{"conditions":[{}],"currentMetrics":[{}],"currentReplicas":7,"desiredReplicas":7,"lastScaleTime":"2026-12-17T09:00:00Z","observedGeneration":7}', fn(text: String) -> String! {
+    let v: autoscaling_v2.HorizontalPodAutoscalerStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricIdentifier", '{"name":"a","selector":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricIdentifier = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricSpec", '{"containerResource":{},"external":{},"object":{},"pods":{},"resource":{},"type":"Resource"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricStatus", '{"containerResource":{},"external":{},"object":{},"pods":{},"resource":{},"type":"Resource"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricTarget", '{"averageUtilization":7,"averageValue":"a","type":"Utilization","value":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricTarget = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("MetricValueStatus", '{"averageUtilization":7,"averageValue":"a","value":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.MetricValueStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectMetricSource", '{"describedObject":{},"metric":{},"target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ObjectMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectMetricStatus", '{"current":{},"describedObject":{},"metric":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ObjectMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodsMetricSource", '{"metric":{},"target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.PodsMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodsMetricStatus", '{"current":{},"metric":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.PodsMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceMetricSource", '{"name":"a","target":{}}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ResourceMetricSource = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ResourceMetricStatus", '{"current":{},"name":"a"}', fn(text: String) -> String! {
+    let v: autoscaling_v2.ResourceMetricStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_autoscaling_v2_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.horizontal_pod_autoscalers().target.kind.resource, "horizontalpodautoscalers")
+}
+
+fn test_every_type_of_batch_v1() -> ! {
+  helping.both_ways("CronJob", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: batch_v1.CronJob = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CronJobSpec", '{"concurrencyPolicy":"Allow","failedJobsHistoryLimit":7,"jobTemplate":{},"schedule":"a","startingDeadlineSeconds":7,"successfulJobsHistoryLimit":7,"suspend":true,"timeZone":"a"}', fn(text: String) -> String! {
+    let v: batch_v1.CronJobSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CronJobStatus", '{"active":[{}],"lastScheduleTime":"2026-12-17T09:00:00Z","lastSuccessfulTime":"2026-12-17T09:00:00Z"}', fn(text: String) -> String! {
+    let v: batch_v1.CronJobStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Job", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: batch_v1.Job = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("JobCondition", '{"lastProbeTime":"2026-12-17T09:00:00Z","lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: batch_v1.JobCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("JobSchedulingConfiguration", '{"disruptionMode":{},"resourceClaims":[{}],"schedulingConstraints":{},"schedulingPolicy":{}}', fn(text: String) -> String! {
+    let v: batch_v1.JobSchedulingConfiguration = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("JobSpec", '{"activeDeadlineSeconds":7,"backoffLimit":7,"backoffLimitPerIndex":7,"completionMode":"NonIndexed","completions":7,"managedBy":"a","manualSelector":true,"maxFailedIndexes":7,"parallelism":7,"podFailurePolicy":{},"podReplacementPolicy":"TerminatingOrFailed","scheduling":{},"selector":{},"successPolicy":{},"suspend":true,"template":{},"ttlSecondsAfterFinished":7}', fn(text: String) -> String! {
+    let v: batch_v1.JobSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("JobStatus", '{"active":7,"completedIndexes":"a","completionTime":"2026-12-17T09:00:00Z","conditions":[{}],"failed":7,"failedIndexes":"a","ready":7,"startTime":"2026-12-17T09:00:00Z","succeeded":7,"terminating":7,"uncountedTerminatedPods":{}}', fn(text: String) -> String! {
+    let v: batch_v1.JobStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("JobTemplateSpec", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: batch_v1.JobTemplateSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodFailurePolicy", '{"rules":[{}]}', fn(text: String) -> String! {
+    let v: batch_v1.PodFailurePolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodFailurePolicyOnExitCodesRequirement", '{"containerName":"a","operator":"In","values":[7]}', fn(text: String) -> String! {
+    let v: batch_v1.PodFailurePolicyOnExitCodesRequirement = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodFailurePolicyOnPodConditionsPattern", '{"status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: batch_v1.PodFailurePolicyOnPodConditionsPattern = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodFailurePolicyRule", '{"action":"FailJob","name":"a","onExitCodes":{},"onPodConditions":[{}]}', fn(text: String) -> String! {
+    let v: batch_v1.PodFailurePolicyRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SuccessPolicy", '{"rules":[{}]}', fn(text: String) -> String! {
+    let v: batch_v1.SuccessPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("SuccessPolicyRule", '{"succeededCount":7,"succeededIndexes":"a"}', fn(text: String) -> String! {
+    let v: batch_v1.SuccessPolicyRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("UncountedTerminatedPods", '{"failed":["a"],"succeeded":["a"]}', fn(text: String) -> String! {
+    let v: batch_v1.UncountedTerminatedPods = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_batch_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.cron_jobs().target.kind.resource, "cronjobs")
+  assert_eq(c.jobs().target.kind.resource, "jobs")
+}
+
+fn test_every_type_of_certificates_v1() -> ! {
+  helping.both_ways("CertificateSigningRequest", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: certificates_v1.CertificateSigningRequest = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CertificateSigningRequestCondition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","lastUpdateTime":"2026-12-17T09:00:00Z","message":"a","reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: certificates_v1.CertificateSigningRequestCondition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CertificateSigningRequestSpec", '{"expirationSeconds":7,"extra":{"a":["a"]},"groups":["a"],"request":"a","signerName":"a","uid":"a","usages":["a"],"username":"a"}', fn(text: String) -> String! {
+    let v: certificates_v1.CertificateSigningRequestSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("CertificateSigningRequestStatus", '{"certificate":"a","conditions":[{}]}', fn(text: String) -> String! {
+    let v: certificates_v1.CertificateSigningRequestStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_certificates_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.certificate_signing_requests().target.kind.resource, "certificatesigningrequests")
+}
+
+fn test_every_type_of_coordination_v1() -> ! {
+  helping.both_ways("Lease", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: coordination_v1.Lease = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LeaseSpec", '{"acquireTime":"2026-12-17T09:00:00Z","holderIdentity":"a","leaseDurationSeconds":7,"leaseTransitions":7,"preferredHolder":"a","renewTime":"2026-12-17T09:00:00Z","strategy":"a"}', fn(text: String) -> String! {
+    let v: coordination_v1.LeaseSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_coordination_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.leases().target.kind.resource, "leases")
+}
+
+fn test_every_type_of_discovery_v1() -> ! {
+  helping.both_ways("Endpoint", '{"addresses":["a"],"conditions":{},"deprecatedTopology":{"a":"a"},"hints":{},"hostname":"a","nodeName":"a","targetRef":{},"zone":"a"}', fn(text: String) -> String! {
+    let v: discovery_v1.Endpoint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointConditions", '{"ready":true,"serving":true,"terminating":true}', fn(text: String) -> String! {
+    let v: discovery_v1.EndpointConditions = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointHints", '{"forNodes":[{}],"forZones":[{}]}', fn(text: String) -> String! {
+    let v: discovery_v1.EndpointHints = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("DiscoveryEndpointPort", '{"appProtocol":"a","name":"a","port":7,"protocol":"TCP"}', fn(text: String) -> String! {
+    let v: discovery_v1.DiscoveryEndpointPort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("EndpointSlice", '{"addressType":"IPv4","endpoints":[{}],"metadata":{},"ports":[{}]}', fn(text: String) -> String! {
+    let v: discovery_v1.EndpointSlice = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ForNode", '{"name":"a"}', fn(text: String) -> String! {
+    let v: discovery_v1.ForNode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ForZone", '{"name":"a"}', fn(text: String) -> String! {
+    let v: discovery_v1.ForZone = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_discovery_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.endpoint_slices().target.kind.resource, "endpointslices")
+}
+
+fn test_every_type_of_meta_v1() -> ! {
+  helping.both_ways("Condition", '{"lastTransitionTime":"2026-12-17T09:00:00Z","message":"a","observedGeneration":7,"reason":"a","status":"True","type":"a"}', fn(text: String) -> String! {
+    let v: meta_v1.Condition = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LabelSelector", '{"matchExpressions":[{}],"matchLabels":{"a":"a"}}', fn(text: String) -> String! {
+    let v: meta_v1.LabelSelector = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("LabelSelectorRequirement", '{"key":"a","operator":"In","values":["a"]}', fn(text: String) -> String! {
+    let v: meta_v1.LabelSelectorRequirement = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ObjectMeta", '{"annotations":{"a":"a"},"creationTimestamp":"2026-12-17T09:00:00Z","deletionGracePeriodSeconds":7,"deletionTimestamp":"2026-12-17T09:00:00Z","finalizers":["a"],"generateName":"a","generation":7,"labels":{"a":"a"},"name":"a","namespace":"a","ownerReferences":[{}],"resourceVersion":"a","selfLink":"a","uid":"a"}', fn(text: String) -> String! {
+    let v: meta_v1.ObjectMeta = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("OwnerReference", '{"apiVersion":"a","blockOwnerDeletion":true,"controller":true,"kind":"a","name":"a","uid":"a"}', fn(text: String) -> String! {
+    let v: meta_v1.OwnerReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_every_type_of_networking_v1() -> ! {
+  helping.both_ways("HTTPIngressPath", '{"backend":{},"path":"a","pathType":"Exact"}', fn(text: String) -> String! {
+    let v: networking_v1.HTTPIngressPath = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("HTTPIngressRuleValue", '{"paths":[{}]}', fn(text: String) -> String! {
+    let v: networking_v1.HTTPIngressRuleValue = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IPBlock", '{"cidr":"a","except":["a"]}', fn(text: String) -> String! {
+    let v: networking_v1.IPBlock = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Ingress", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: networking_v1.Ingress = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressBackend", '{"resource":{},"service":{}}', fn(text: String) -> String! {
+    let v: networking_v1.IngressBackend = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressClass", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: networking_v1.IngressClass = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressClassParametersReference", '{"apiGroup":"a","kind":"a","name":"a","namespace":"a","scope":"a"}', fn(text: String) -> String! {
+    let v: networking_v1.IngressClassParametersReference = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressClassSpec", '{"controller":"a","parameters":{}}', fn(text: String) -> String! {
+    let v: networking_v1.IngressClassSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressLoadBalancerIngress", '{"hostname":"a","ip":"a","ports":[{}]}', fn(text: String) -> String! {
+    let v: networking_v1.IngressLoadBalancerIngress = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressLoadBalancerStatus", '{"ingress":[{}]}', fn(text: String) -> String! {
+    let v: networking_v1.IngressLoadBalancerStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressPortStatus", '{"error":"a","port":7,"protocol":"a"}', fn(text: String) -> String! {
+    let v: networking_v1.IngressPortStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressRule", '{"host":"a","http":{}}', fn(text: String) -> String! {
+    let v: networking_v1.IngressRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressServiceBackend", '{"name":"a","port":{}}', fn(text: String) -> String! {
+    let v: networking_v1.IngressServiceBackend = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressSpec", '{"defaultBackend":{},"ingressClassName":"a","rules":[{}],"tls":[{}]}', fn(text: String) -> String! {
+    let v: networking_v1.IngressSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressStatus", '{"loadBalancer":{}}', fn(text: String) -> String! {
+    let v: networking_v1.IngressStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("IngressTLS", '{"hosts":["a"],"secretName":"a"}', fn(text: String) -> String! {
+    let v: networking_v1.IngressTLS = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NetworkPolicy", '{"metadata":{},"spec":{}}', fn(text: String) -> String! {
+    let v: networking_v1.NetworkPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NetworkPolicyEgressRule", '{"ports":[{}],"to":[{}]}', fn(text: String) -> String! {
+    let v: networking_v1.NetworkPolicyEgressRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NetworkPolicyIngressRule", '{"from":[{}],"ports":[{}]}', fn(text: String) -> String! {
+    let v: networking_v1.NetworkPolicyIngressRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NetworkPolicyPeer", '{"ipBlock":{},"namespaceSelector":{},"podSelector":{}}', fn(text: String) -> String! {
+    let v: networking_v1.NetworkPolicyPeer = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NetworkPolicyPort", '{"endPort":7,"port":"a","protocol":"TCP"}', fn(text: String) -> String! {
+    let v: networking_v1.NetworkPolicyPort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("NetworkPolicySpec", '{"egress":[{}],"ingress":[{}],"podSelector":{},"policyTypes":["Ingress"]}', fn(text: String) -> String! {
+    let v: networking_v1.NetworkPolicySpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ServiceBackendPort", '{"name":"a","number":7}', fn(text: String) -> String! {
+    let v: networking_v1.ServiceBackendPort = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_networking_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.ingresses().target.kind.resource, "ingresses")
+  assert_eq(c.ingress_classes().target.kind.resource, "ingressclasses")
+  assert_eq(c.network_policies().target.kind.resource, "networkpolicies")
+}
+
+fn test_every_type_of_policy_v1() -> ! {
+  helping.both_ways("PodDisruptionBudget", '{"metadata":{},"spec":{},"status":{}}', fn(text: String) -> String! {
+    let v: policy_v1.PodDisruptionBudget = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodDisruptionBudgetSpec", '{"maxUnavailable":"a","minAvailable":"a","selector":{},"unhealthyPodEvictionPolicy":"IfHealthyBudget"}', fn(text: String) -> String! {
+    let v: policy_v1.PodDisruptionBudgetSpec = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PodDisruptionBudgetStatus", '{"conditions":[{}],"currentHealthy":7,"desiredHealthy":7,"disruptedPods":{"a":"2026-12-17T09:00:00Z"},"disruptionsAllowed":7,"expectedPods":7,"observedGeneration":7}', fn(text: String) -> String! {
+    let v: policy_v1.PodDisruptionBudgetStatus = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_policy_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.pod_disruption_budgets().target.kind.resource, "poddisruptionbudgets")
+}
+
+fn test_every_type_of_rbac_v1() -> ! {
+  helping.both_ways("AggregationRule", '{"clusterRoleSelectors":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.AggregationRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ClusterRole", '{"aggregationRule":{},"metadata":{},"rules":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.ClusterRole = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("ClusterRoleBinding", '{"metadata":{},"roleRef":{},"subjects":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.ClusterRoleBinding = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("PolicyRule", '{"apiGroups":["a"],"nonResourceURLs":["a"],"resourceNames":["a"],"resources":["a"],"verbs":["a"]}', fn(text: String) -> String! {
+    let v: rbac_v1.PolicyRule = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Role", '{"metadata":{},"rules":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.Role = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RoleBinding", '{"metadata":{},"roleRef":{},"subjects":[{}]}', fn(text: String) -> String! {
+    let v: rbac_v1.RoleBinding = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("RoleRef", '{"apiGroup":"a","kind":"a","name":"a"}', fn(text: String) -> String! {
+    let v: rbac_v1.RoleRef = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("Subject", '{"apiGroup":"a","kind":"a","name":"a","namespace":"a"}', fn(text: String) -> String! {
+    let v: rbac_v1.Subject = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_rbac_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.cluster_roles().target.kind.resource, "clusterroles")
+  assert_eq(c.cluster_role_bindings().target.kind.resource, "clusterrolebindings")
+  assert_eq(c.roles().target.kind.resource, "roles")
+  assert_eq(c.role_bindings().target.kind.resource, "rolebindings")
+}
+
+fn test_every_type_of_scheduling_v1() -> ! {
+  helping.both_ways("PriorityClass", '{"description":"a","globalDefault":true,"metadata":{},"preemptionPolicy":"PreemptLowerPriority","value":7}', fn(text: String) -> String! {
+    let v: scheduling_v1.PriorityClass = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupAllDisruptionMode", '{}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupAllDisruptionMode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupBasicSchedulingPolicy", '{}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupBasicSchedulingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupDisruptionMode", '{"all":{},"single":{}}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupDisruptionMode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupGangSchedulingPolicy", '{"minCount":7}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupGangSchedulingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupResourceClaim", '{"name":"a","resourceClaimName":"a","resourceClaimTemplateName":"a"}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupResourceClaim = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupSchedulingConstraints", '{"topology":[{}]}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupSchedulingConstraints = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupSchedulingPolicy", '{"basic":{},"gang":{}}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupSchedulingPolicy = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadPodGroupSingleDisruptionMode", '{}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadPodGroupSingleDisruptionMode = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+  helping.both_ways("WorkloadTopologyConstraint", '{"key":"a"}', fn(text: String) -> String! {
+    let v: scheduling_v1.WorkloadTopologyConstraint = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_scheduling_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.priority_classes().target.kind.resource, "priorityclasses")
+}
+
+fn test_every_type_of_storage_v1() -> ! {
+  helping.both_ways("StorageClass", '{"allowVolumeExpansion":true,"allowedTopologies":[{}],"metadata":{},"mountOptions":["a"],"parameters":{"a":"a"},"provisioner":"a","reclaimPolicy":"Retain","volumeBindingMode":"Immediate"}', fn(text: String) -> String! {
+    let v: storage_v1.StorageClass = json.decode(text)
+    json.encode_with_secrets(v)
+  })
+}
+
+fn test_where_those_of_storage_v1_are() -> ! {
+  let c = cluster.at("http://localhost")
+  assert_eq(c.storage_classes().target.kind.resource, "storageclasses")
+}

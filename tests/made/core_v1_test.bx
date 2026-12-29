@@ -851,7 +851,7 @@ fn test_every_type_of_core_v1() -> ! {
   })
 }
 
-fn test_where_they_are() -> ! {
+fn test_where_those_of_core_v1_are() -> ! {
   let c = cluster.at("http://localhost")
   assert_eq(c.config_maps().target.kind.resource, "configmaps")
   assert_eq(c.endpoints().target.kind.resource, "endpoints")

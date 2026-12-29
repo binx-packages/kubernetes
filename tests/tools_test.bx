@@ -102,6 +102,7 @@ fn test_making_the_files() -> ! {
   assert(tests.contains("  assert_eq(c.cups().target.kind.resource, \"cups\")\n"))
   let sample = '{"metadata":{},"size":"a","level":7,"full":true,"weight":0.5,"handle":{},"port":"a","washed":"2026-12-17T09:00:00Z","labels":{"a":"a"},"parts":[{}],"named":{"a":{}},"roast":"Dark","roasts":["Dark"]}'
   assert(tests.contains("  helping.both_ways(\"Cup\", '{sample}', fn(text: String) -> String! \{\n    let v: core_v1.Cup = json.decode(text)\n"))
+  assert(fs.read("{p.tests}/others_test.bx")?.contains("fn test_every_type_of_meta_v1()"))
   let meta = fs.read("{p.made}/meta_v1.bx")
   assert(meta.contains('  name: String = ""'))
   assert(not meta.contains("managedFields"))
