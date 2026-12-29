@@ -77,6 +77,8 @@ type Identity {
 type Keeper {
   kept: shared.Table[String, Credentials]
   turn: Channel[Bool]
+  // How long to wait for another process to find them.
+  patience_ms: Int = 60_000
 
   fn credentials(self, who: Identity) -> Credentials! {
     if not who.renews() {
@@ -87,15 +89,14 @@ type Keeper {
       none -> {}
     }
 
-    // A turn lost with the process that had it is over after a minute.
-    let mine = self.turn.send_within(true, 60_000)
+    // A turn lost with the process that had it is over after a minute, and then it's
+    // taken away: the ones after this one don't wait for it again.
+    let _ = self.turn.send_within(true, self.patience_ms)
     let found: Credentials! = match self.kept.get("now") {
       some(c) -> c
       none -> self.fresh(who)
     }
-    if mine {
-      let _ = self.turn.receive_within(0)
-    }
+    let _ = self.turn.receive_within(0)
     found
   }
 

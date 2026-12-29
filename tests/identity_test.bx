@@ -140,3 +140,17 @@ fn test_a_secret_file_is_made_once() -> ! {
   assert(fs.info(path)?.changed == changed)
   assert(files.secret_file("another") != path)
 }
+
+fn test_a_turn_that_was_lost_is_waited_for_once() -> ! {
+  var keeper = identity.keeper()
+  keeper.patience_ms = 20
+
+  // The process that had the turn never gave it back.
+  keeper.turn.send(true)
+  let path = "{fs.temp_dir()}/lost-turn"
+  fs.write(path, "abc")
+  assert_eq(keeper.credentials(Identity(token_file: path)).token, "abc")
+
+  // The turn is free: the next one has it at once.
+  assert(keeper.turn.send_within(true, 0))
+}

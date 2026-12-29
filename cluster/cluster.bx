@@ -47,7 +47,8 @@ type Impersonation {
   user: String
   groups: List[String] = []
   uid: String = ""
-  extra: Map[String, String] = {}
+  // What else is known about them: each name with its values.
+  extra: Map[String, List[String]] = {}
 }
 
 // At most so many requests in a second, with some at once.
@@ -475,9 +476,9 @@ fn at(server: String) -> Cluster! {
 }
 
 /*
-  The headers of `impersonate`. Each group is a header of its own, all with the same
-  name, and a Map holds a name once: the names differ in their capitals, which HTTP
-  doesn't look at.
+  The headers of `impersonate`. Each group, and each value of `extra`, is a header of
+  its own, several with the same name, and a Map holds a name once: the names differ in
+  their capitals, which HTTP doesn't look at.
 */
 private fn with_other(headers: Map[String, String], o: Impersonation) -> Map[String, String] {
   var out = headers
@@ -489,7 +490,11 @@ private fn with_other(headers: Map[String, String], o: Impersonation) -> Map[Str
     out[capitals("impersonate-group", i)] = o.groups[i]
   }
   for name in o.extra.keys() {
-    out["Impersonate-Extra-{url.encode(name)}"] = o.extra[name] ?? ""
+    let values = o.extra[name] ?? []
+    for i in 0..values.len() {
+      // The capitals are in our own part of the name: theirs may have no letters.
+      out["{capitals("impersonate-extra", i)}-{url.encode(name)}"] = values[i]
+    }
   }
   out
 }

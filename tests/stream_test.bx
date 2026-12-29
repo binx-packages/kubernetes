@@ -154,6 +154,15 @@ fn test_first_ones_that_are_cut_off_start_again() -> ! {
   assert_eq(next(w), "+b")
 }
 
+fn test_one_that_goes_while_the_first_ones_come_is_not_there() -> ! {
+  let mark = "\{\"type\":\"BOOKMARK\",\"object\":\{\"metadata\":\{\"resourceVersion\":\"9\",\"annotations\":\{\"k8s.io/initial-events-end\":\"true\"\}\}\}\}\n"
+  let c = helping.answering(fn(_req: http.Request) => http.text(line("ADDED", "a", 5) + line("ADDED", "b", 6) + line("DELETED", "b", 7) + mark))
+  var how = quick()
+  how.streamed = true
+  let w = c.config_maps().watch_with(how)
+  assert_eq(next(w), "all a")
+}
+
 fn test_a_watch_can_start_from_a_state() -> ! {
   let there = pretend.pretend()
   let maps = there.cluster().config_maps()

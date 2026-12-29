@@ -1,11 +1,14 @@
 import cluster.cluster.{Cluster}
+import cluster.identity.{Identity, Plugin}
 import controllers.leading.{Leading, lead}
 import controllers.recorder
 import calls.target
 import resources.coordination_v1.{Lease}
 import resources.core_v1.{ConfigMap}
 import resources.meta_v1.{ObjectMeta}
+import http
 import process
+import shared
 import testing.pretend
 import tests.helping
 import time
@@ -127,6 +130,45 @@ fn test_a_conflict_that_nobody_can_explain_is_tried_again() -> ! {
   let answers = [helping.refusal(404, "NotFound", "no lease"), mine, helping.refusal(409, "Conflict", "changed"), helping.refusal(500, "InternalError", "out"), mine]
   let c = helping.answering(helping.in_turn(answers))
   assert_eq(why(lead(c, quick("one"), fn() -> ! { time.sleep(150) })), "it worked")
+}
+
+fn test_asking_who_has_the_lease_takes_no_time_of_its_own() -> ! {
+  // Renewing is refused just before the end, and then nobody says who has it: the
+  // leader stops in time all the same, since another copy may start.
+  let mine = helping.json(200, '{"metadata":{"name":"cafe","resourceVersion":"6"},"spec":{"holderIdentity":"one"}}')
+  let count = shared.number(0)
+  let c = helping.answering(fn(_req: http.Request) -> http.Response {
+    let n = count.add(1)
+    if n <= 2 {
+      return mine
+    }
+    time.sleep(n == 3 ? 900 : 5_000)
+    helping.refusal(409, "Conflict", "changed")
+  })
+  let how = Leading("cafe", identity: "one", length_ms: 1_200, give_up_ms: 1_000, every_ms: 20)
+  let start = time.now_ms()
+  let ended: ! = lead(c, how, fn() -> ! { time.sleep(60_000) })
+  assert_eq(why(ended), "this copy leads no more: the lease couldn't be renewed for 1000 ms")
+  let took = time.now_ms() - start
+  assert(took < 1_600)
+}
+
+fn test_a_slow_program_for_credentials_counts_too() -> ! {
+  // The token is good for a second, and the next one takes very long.
+  let there = pretend.pretend()
+  let count = shared.number(0)
+  let slow = fn(_p: Plugin) -> String! {
+    if count.add(1) > 1 {
+      time.sleep(20_000)
+    }
+    "\{\"status\":\{\"token\":\"t\",\"expirationTimestamp\":\"2020-01-01T00:00:00Z\"\}\}"
+  }
+  let c = there.cluster().with_identity(Identity(plugin: Plugin("get-token"), run_plugin: slow))
+  let how = Leading("cafe", identity: "one", length_ms: 1_200, give_up_ms: 1_000, every_ms: 20)
+  let start = time.now_ms()
+  let ended: ! = lead(c, how, fn() -> ! { time.sleep(60_000) })
+  assert_eq(why(ended), "this copy leads no more: the lease couldn't be renewed for 1000 ms")
+  assert(time.now_ms() - start < 6_000)
 }
 
 fn test_work_that_panics_gives_the_lease_back() -> ! {

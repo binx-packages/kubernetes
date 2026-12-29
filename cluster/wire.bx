@@ -34,9 +34,14 @@ fn send(q: http.Pending, method: String, address: String, proxy: String, server_
   answer.response()
 }
 
+// "kube.example.com:6443", and "[2001:db8::1]:6443" for an address of version six.
+private fn place_of(host: String, port: Int) -> String {
+  "{host.contains(":") ? "[{host}]" : host}:{port}"
+}
+
 // The first lines of a request.
 private fn head(q: http.Pending, method: String, u: http.Url) -> String {
-  var lines = ["{method} {u.target} HTTP/1.1", "Host: {u.host}:{u.port}", "Connection: close", "Content-Length: {q.body.len()}"]
+  var lines = ["{method} {u.target} HTTP/1.1", "Host: {place_of(u.host, u.port)}", "Connection: close", "Content-Length: {q.body.len()}"]
   for name in q.headers.keys() {
     lines.push("{http.clean(name)}: {http.clean(q.headers[name] ?? "")}")
   }
@@ -109,7 +114,7 @@ private fn through(proxy: String, host: String, port: Int, deadline: Int) -> net
 }
 
 private fn tunnel(tcp: net.Conn, host: String, port: Int, user: String, deadline: Int) -> ! {
-  let place = "{host.contains(":") ? "[{host}]" : host}:{port}"
+  let place = place_of(host, port)
   let who = user == "" ? "" : "Proxy-Authorization: Basic {base64.encode(url.decode(user).to_bytes())}\r\n"
   let link = http.Link(tcp, none, "", 0)
   link.link_write("CONNECT {place} HTTP/1.1\r\nHost: {place}\r\n{who}\r\n".to_bytes(), deadline - time.now_ms())

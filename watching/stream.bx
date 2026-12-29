@@ -299,7 +299,12 @@ private fn one_line[T](before: State, line: Line[T], shape: Form[T], first: shar
       let meta = shape.meta(seen.object)
       if s.starting {
         // Kept until all have come: a connection that's lost before that starts again.
-        first.put("{meta.namespace}/{meta.name}", seen.object)
+        let key = "{meta.namespace}/{meta.name}"
+        if seen.type == "DELETED" {
+          let _ = first.forget(key)
+        } else {
+          first.put(key, seen.object)
+        }
         return s
       }
       s.version = meta.resourceVersion ?: s.version

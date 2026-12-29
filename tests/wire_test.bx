@@ -111,7 +111,7 @@ fn test_a_proxy_for_an_address_of_version_six() -> ! {
   let heard: Channel[Bytes] = channel()
   let port = proxy(["HTTP/1.1 200 OK\r\n\r\n".to_bytes()], heard, helping.serve(echo))
   let c = cluster.at("http://[2001:db8::1]:6443")?.with_proxy("http://127.0.0.1:{port}")
-  assert(asked(c).starts_with("GET /a"))
+  assert_eq(asked(c), "GET /a - [2001:db8::1]:6443 ")
   let hello = (heard.receive() ?? "".to_bytes()).to_string_lossy()
   assert(hello.starts_with("CONNECT [2001:db8::1]:6443 HTTP/1.1\r\n"))
   assert(not hello.contains("Proxy-Authorization"))

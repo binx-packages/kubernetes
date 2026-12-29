@@ -58,15 +58,22 @@ fn lead(cluster: Cluster, how: Leading, work: fn() -> !) -> ! {
     mine.identity = "{env.get("HOSTNAME") ?? "program"}_{crypto.random_bytes(8).hex()}"
   }
   let leases = Lease.on(cluster).in_namespace(how.namespace ?: cluster.namespace)
-  let held = acquired(leases, mine)
-  leads(leases, mine, held, work)
+  leads(leases, mine, acquired(leases, mine), work)
+}
+
+// The lease, and when it was asked for. The others may count from that moment, so this
+// copy does too, and not from when the answer came.
+private type Held {
+  lease: Lease
+  asked: Int
 }
 
 // Waits for the lease, however long that takes.
-private fn acquired(leases: Api[Lease], how: Leading) -> Lease! {
+private fn acquired(leases: Api[Lease], how: Leading) -> Held! {
   var seen = Observed()
   var leader = ""
   while true {
+    let asked = time.now_ms()
     let got: Taken! = take(leases, how, seen)
     match got {
       ok(t) -> {
@@ -77,7 +84,10 @@ private fn acquired(leases: Api[Lease], how: Leading) -> Lease! {
           tell(how, name)
         }
         match t.mine {
-          some(lease) -> return lease
+          // An answer that came late is asked for once more: the lease may be over.
+          some(lease) -> if time.now_ms() - asked < how.give_up_ms {
+            return Held(lease, asked)
+          }
           none -> {}
         }
       }
@@ -146,13 +156,22 @@ private fn take(leases: Api[Lease], how: Leading, before: Observed) -> Taken! {
 
 // ================================================================ while leading
 
-private fn leads(leases: Api[Lease], how: Leading, held: Lease, work: fn() -> !) -> ! {
+// What came of one try to renew.
+private enum Renewal {
+  Renewed(lease: Lease)
+  // Not renewed, and still this copy's: somebody else wrote to it.
+  Changed(lease: Lease)
+  TakenBy(name: String)
+  Unclear
+}
+
+private fn leads(leases: Api[Lease], how: Leading, held: Held, work: fn() -> !) -> ! {
   let ended: Channel[!] = channel(1)
   let worker = spawn works(work, ended)
   let ending = spawn end_channel(worker, ended)
   let guard = spawn stream.ends_with(process.current(), worker)
-  var lease = held
-  var renewed = time.now_ms()
+  var lease = held.lease
+  var renewed = held.asked
   while true {
     match ended.receive_within(how.every_ms) {
       Message(done) -> {
@@ -168,29 +187,18 @@ private fn leads(leases: Api[Lease], how: Leading, held: Lease, work: fn() -> !)
       TimedOut -> {}
     }
 
-    // What is over in time counts, and no more than that.
-    let left = renewed + how.give_up_ms - time.now_ms()
-    let quick = leases_within(leases, left)
-    let kept: Lease! = renew(quick, how, lease)
-    match kept {
-      ok(l) -> {
+    let asked = time.now_ms()
+    match renewed_within(leases, how, lease, renewed + how.give_up_ms - asked) {
+      Renewed(l) -> {
         lease = l
-        renewed = time.now_ms()
+        renewed = asked
       }
-      err(Conflict) -> {
-        // Somebody wrote to it: is it still ours?
-        let now: Lease! = quick.get(how.lease)
-        match now {
-          ok(l) -> if holder(l) == how.identity {
-            lease = l
-          } else {
-            tell(how, holder(l))
-            return lost(ending, guard, worker, "another copy has the lease now")
-          }
-          err(_) -> {}
-        }
+      Changed(l) -> lease = l
+      TakenBy(name) -> {
+        tell(how, name)
+        return lost(ending, guard, worker, "another copy has the lease now")
       }
-      err(_) -> {}
+      Unclear -> {}
     }
     if time.now_ms() - renewed >= how.give_up_ms {
       return lost(ending, guard, worker, "the lease couldn't be renewed for {how.give_up_ms} ms")
@@ -210,6 +218,42 @@ private fn leases_within(leases: Api[Lease], ms: Int) -> Api[Lease] {
   var quick = leases
   quick.target.cluster = leases.target.cluster.with_timeout(ms < 100 ? 100 : ms).with_attempts(1)
   quick
+}
+
+/*
+  One try, in a process of its own, that is over after `ms` whatever it waits for: the
+  cluster, a connection, or the program that gives the credentials. A leader that waited
+  longer would still work when another one starts.
+*/
+private fn renewed_within(leases: Api[Lease], how: Leading, lease: Lease, ms: Int) -> Renewal {
+  let answer: Channel[Renewal] = channel(1)
+  let left = ms < 0 ? 0 : ms
+  let p = spawn try_to_renew(leases_within(leases, left), how, lease, answer)
+  match answer.receive_within(left) {
+    Message(what) -> what
+    _ -> {
+      p.stop()
+      Unclear
+    }
+  }
+}
+
+private fn try_to_renew(leases: Api[Lease], how: Leading, lease: Lease, answer: Channel[Renewal]) {
+  let kept: Lease! = renew(leases, how, lease)
+  answer.send(match kept {
+    ok(l) -> Renewed(l)
+    err(Conflict) -> still_ours(leases, how)
+    err(_) -> Unclear
+  })
+}
+
+// Somebody wrote to it: who has it now?
+private fn still_ours(leases: Api[Lease], how: Leading) -> Renewal {
+  let now: Lease! = leases.get(how.lease)
+  match now {
+    ok(l) -> holder(l) == how.identity ? Changed(l) : TakenBy(holder(l))
+    err(_) -> Unclear
+  }
 }
 
 private fn renew(leases: Api[Lease], how: Leading, lease: Lease) -> Lease! {

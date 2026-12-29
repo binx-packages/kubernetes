@@ -42,14 +42,19 @@ fn test_a_name_and_a_password() -> ! {
 }
 
 fn test_somebody_else_with_several_groups() -> ! {
-  let who = Impersonation("ada", ["team", "night-shift", "montreal"], "7", {"on call": "yes"})
+  let who = Impersonation("ada", ["team", "night-shift", "montreal"], "7", {"on call": ["yes", "maybe"], "7": ["a", "b"]})
   let body = helping.answering(echo)?.impersonate(who).ask(Ask(path: "/a"))?.body
   assert(body.contains("impersonate-user: ada"))
   assert(body.contains("impersonate-uid: 7"))
   for group in who.groups {
     assert(body.contains("impersonate-group: {group}"))
   }
-  assert(body.contains("impersonate-extra-on%20call: yes"))
+
+  // Each value is a header of its own, as Kubernetes reads them, also when the name
+  // has no letters.
+  for line in ["on%20call: yes", "on%20call: maybe", "7: a", "7: b"] {
+    assert(body.contains("impersonate-extra-{line}"))
+  }
 }
 
 fn test_a_token_file_that_changed_is_used_after_a_refusal() -> ! {
