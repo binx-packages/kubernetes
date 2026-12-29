@@ -110,6 +110,15 @@ The types have the fields of the manifests, with the same names: `pod.spec.conta
 
 **With a type**: the core (pods, services, config maps, secrets, nodes, namespaces, events, volumes and their claims, service accounts, quotas, limit ranges, endpoints, replication controllers), apps, batch, autoscaling, networking, policy, RBAC, storage classes, leases, endpoint slices, priority classes and certificate requests. One more is a command: `binx run tools/resources.bx add storage.k8s.io/v1 CSIDriver`. Every other kind works [as JSON or as your own type](#any-kind-and-your-own).
 
+Four functions do the same work on what your program already holds, without asking the cluster:
+
+| | |
+|---|---|
+| `kubernetes.selector_matches(selector, labels)` | Whether these labels are ones the selector of a deployment, a job or a policy takes. |
+| `kubernetes.selector_text(selector)` | That selector as text, to keep, to print, or to give to `labels_matching`. |
+| `kubernetes.labels_text(labels)` | `app=web,tier=front` for `{"app": "web", "tier": "front"}`. A name or a value that can't be a label's is an error. |
+| `kubernetes.key_of(resource.metadata)` | A resource's name with its namespace, `montreal/web`: a good key for a `Map`, and what a controller is given. |
+
 ## Changing things
 
 ```
