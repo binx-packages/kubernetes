@@ -369,7 +369,20 @@ Go is client-go 0.38 with controller-runtime 0.25; Rust is kube 5.3 with kube-ru
 
 ## Speed
 
-BENCH
+The same work against the same pretend API server (written in Go without any Kubernetes library, every answer made beforehand), in milliseconds, on an Apple M1 with macOS. "Tuned" is `binx build --unchecked`. Seven runs of each program, taking turns, the best and the middle one: `bench/run.sh`. The load was 2.8 at the start, from other programs.
+
+| ms, best / middle | kubernetes | kubernetes (tuned) | Rust | Go |
+|---|---|---|---|---|
+| a list of 5,000 pods | 61 / 79 | 65 / 76 | 63 / 68 | 283 / 299 |
+| 20,000 changes kept in memory | 404 / 466 | 369 / 409 | 377 / 384 | 2,321 / 2,393 |
+| 2,000 small calls, one after another | 104 / 109 | 102 / 110 | 151 / 159 | 156 / 159 |
+| 16,000 small calls, 16 at once | 225 / 244 | 225 / 247 | 210 / 227 | 325 / 344 |
+
+Rust is kube 5.3.0 with kube-runtime and k8s-openapi 0.29.0 (Rust 1.100.1, LTO); Go is client-go 0.38.0 (Go 1.27.0), without its limit of requests in a second and with the 25 open connections that it keeps with TLS. A pod is 4 KB of JSON; the changes are to 1,000 of them, kept up to date in a store, a reflector and an informer. All gave the same answers.
+
+- **Faster than Go in every line**, four to five times for the list and the changes. Against a real cluster Go can ask for protobuf instead of JSON, which is lighter; that wasn't measured.
+- **Faster than Rust** by a third for small calls one after another.
+- **As fast as Rust, or a little slower**, in the rest: the best runs are within a few percent, the middle ones up to a fifth behind. A long list and a busy watch are read by several cores here and by one in Rust, so this package uses more of the processor for the same time, and falls behind on a machine that's busy with something else.
 
 ## Tests
 
