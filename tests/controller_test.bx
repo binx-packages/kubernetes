@@ -1,0 +1,270 @@
+import cluster.cluster.{Cluster}
+import controllers.controller.{Next, Settings, controller}
+import controllers.finalizers.{with_finalizer}
+import controllers.queue.{Counts}
+import resources.apps_v1.{Deployment}
+import resources.core_v1.{ConfigMap, Pod}
+import resources.meta_v1.{ObjectMeta, OwnerReference}
+import process
+import shared
+import testing.pretend
+import time
+
+fn map(name: String) -> ConfigMap {
+  ConfigMap(metadata: ObjectMeta(name: name))
+}
+
+fn quick() -> Settings {
+  Settings(first_pause_ms: 5, longest_pause_ms: 20, start_ms: 5_000)
+}
+
+fn why[T](got: T!) -> String {
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn hears(heard: Channel[String]) -> String {
+  match heard.receive_within(5_000) {
+    Message(text) -> text
+    _ -> "nothing"
+  }
+}
+
+fn silent(heard: Channel[String], ms: Int) -> Bool {
+  match heard.receive_within(ms) {
+    TimedOut -> true
+    _ -> false
+  }
+}
+
+// Waits until the controller has nothing left to do.
+fn idle[T](r: controller.Running[T]) -> Counts {
+  while true {
+    let c = r.counts()
+    if c.ready == 0 and c.running == 0 {
+      return c
+    }
+    time.sleep(2)
+  }
+}
+
+// ================================================================ the loop
+
+fn test_each_change_is_looked_at() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a"))
+  let heard: Channel[String] = channel()
+  let r = controller(maps, fn(m: ConfigMap) -> Next! {
+    heard.send("{m.metadata.name} {m.data["n"] ?? ""}")
+    controller.Done
+  }).on_gone(fn(key: String) -> ! { heard.send("gone {key}") }).with(quick()).start()
+  assert_eq(hears(heard), "a ")
+  let _ = maps.merge("a", {"data": {"n": "2"}})
+  assert_eq(hears(heard), "a 2")
+  maps.delete("a")
+  assert_eq(hears(heard), "gone default/a")
+  let c = idle(r)
+  assert_eq(c.done, 3)
+  assert(r.is_alive(60_000))
+  r.look_at("default/a")
+  assert_eq(hears(heard), "gone default/a")
+  r.stop()
+  r.stop()
+  assert_eq(r.counts(), Counts())
+}
+
+fn test_a_failure_is_told_and_tried_again() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a"))
+  let tries = shared.number(0)
+  let told: Channel[String] = channel()
+  let r = controller(maps, fn(_m: ConfigMap) -> Next! {
+    match tries.add(1) {
+      1 -> Unavailable("the bank is closed")
+      2 -> panic("a mistake")
+      3 -> {
+        time.sleep(5_000)
+        controller.Done
+      }
+      4 -> controller.Again(5)
+      _ -> controller.Done
+    }
+  }).on_trouble(fn(key: String, e: Error) { told.send("{key}: {e.message}") }).with(Settings(first_pause_ms: 5, longest_pause_ms: 20, timeout_ms: 200)).start()
+  assert_eq(hears(told), "default/a: the bank is closed")
+  assert_eq(hears(told), "default/a: the function for default/a panicked")
+  assert_eq(hears(told), "default/a: it took longer than 200 ms")
+  while tries.get() < 5 {
+    time.sleep(2)
+  }
+  let c = idle(r)
+  assert_eq(c.done, 2)
+  assert_eq(c.failed, 3)
+  r.stop()
+}
+
+fn test_only_some_changes() -> ! {
+  let there = pretend.pretend()
+  let all = there.cluster().deployments()
+  there.set("\{apiVersion: apps/v1, kind: Deployment, metadata: \{name: shop\}, spec: \{replicas: 1\}\}")
+  let heard: Channel[String] = channel()
+  let r = controller(all, fn(d: Deployment) -> Next! {
+    heard.send("{d.spec.replicas ?? 0} {d.metadata.labels["x"] ?? "-"}")
+    controller.Done
+  }).only_when_wanted_state_changes().with(quick()).start()
+  assert_eq(hears(heard), "1 -")
+  let _ = all.merge("shop", {"metadata": {"labels": {"x": "y"}}})
+  let _ = all.scale_to("shop", 3)
+  assert_eq(hears(heard), "3 y")
+  r.stop()
+
+  // A rule of your own: also for what is there already.
+  let none_of_them = controller(all, fn(_d: Deployment) -> Next! {
+    heard.send("called")
+    controller.Done
+  }).only_when(fn(_before: Deployment?, _now: Deployment) => false).start()
+  let _ = idle(none_of_them)
+  assert(silent(heard, 50))
+  none_of_them.stop()
+}
+
+fn child(name: String, owner: OwnerReference) -> Pod {
+  Pod(metadata: ObjectMeta(name: name, ownerReferences: [owner]))
+}
+
+fn test_what_it_owns_counts_too() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  there.set("\{apiVersion: apps/v1, kind: Deployment, metadata: \{name: shop\}, spec: \{replicas: 1\}\}")
+  let shop = c.deployments().get("shop")
+  let heard: Channel[String] = channel()
+  let r = controller(c.deployments(), fn(d: Deployment) -> Next! {
+    heard.send(d.metadata.name)
+    controller.Done
+  }).owns(c.pods()).watches(c.config_maps(), fn(m: ConfigMap) => ["default/{m.data["for"] ?? "nobody"}"]).on_gone(fn(key: String) -> ! { heard.send("no {key}") }).with(quick()).start()
+  assert_eq(hears(heard), "shop")
+
+  // Its own pod, new, changed and gone.
+  let _ = c.pods().create(child("shop-1", c.deployments().owner(shop)))
+  assert_eq(hears(heard), "shop")
+  let _ = idle(r)
+  let _ = c.pods().merge("shop-1", {"metadata": {"labels": {"a": "b"}}})
+  assert_eq(hears(heard), "shop")
+  let _ = idle(r)
+  c.pods().delete("shop-1")
+  assert_eq(hears(heard), "shop")
+  let _ = idle(r)
+
+  // Others' pods don't count.
+  let _ = c.pods().create(child("other", OwnerReference("v1", none, true, "Deployment", "shop", "u")))
+  let _ = c.pods().create(child("helper", OwnerReference("apps/v1", none, none, "Deployment", "shop", "u")))
+  let _ = c.config_maps().create(ConfigMap(metadata: ObjectMeta(name: "m"), data: {"for": "shop"}))
+  assert_eq(hears(heard), "shop")
+  let _ = idle(r)
+  assert(silent(heard, 30))
+  r.stop()
+}
+
+fn test_all_of_them_again_and_again() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a"))
+  let heard: Channel[String] = channel()
+  let r = controller(maps, fn(m: ConfigMap) -> Next! {
+    heard.send(m.metadata.name)
+    controller.Done
+  }).with(Settings(again_every_ms: 20)).start()
+  assert_eq(hears(heard), "a")
+  assert_eq(hears(heard), "a")
+  assert_eq(hears(heard), "a")
+  r.stop()
+}
+
+fn test_a_controller_that_cannot_start() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let base = controller(c.config_maps(), fn(_m: ConfigMap) -> Next! { controller.Done })
+  there.fail(403, "Forbidden", "not the maps", 1, 0)
+  assert_eq(why(base.start()), "not the maps")
+  let more = base.owns(c.secrets()).owns(c.pods().in_namespace("a/b"))
+  assert(why(more.start()).contains("can't be one"))
+}
+
+// test-panic: a controller needs a worker at least
+fn test_no_workers() {
+  let there = pretend.pretend() ?? panic("no cluster")
+  let _ = controller(there.cluster().config_maps(), fn(_m: ConfigMap) -> Next! { controller.Done }).with(Settings(workers: 0))
+}
+
+fn runs(c: Cluster, heard: Channel[String]) {
+  let ended: ! = controller(c.config_maps(), fn(m: ConfigMap) -> Next! {
+    heard.send(m.metadata.name)
+    controller.Done
+  }).run()
+  heard.send(match ended {
+    ok -> "ended"
+    err(e) -> e.message
+  })
+}
+
+fn test_running_until_it_is_stopped() -> ! {
+  let there = pretend.pretend()
+  let _ = there.cluster().config_maps().create(map("a"))
+  let heard: Channel[String] = channel()
+  let p = spawn runs(there.cluster(), heard)
+  assert_eq(hears(heard), "a")
+  p.stop()
+  let _ = p.wait()
+  time.sleep(50)
+  let _ = there.cluster().config_maps().create(map("b"))
+  assert(silent(heard, 50))
+
+  there.fail(403, "Forbidden", "no", 1, 0)
+  runs(there.cluster(), heard)
+  assert_eq(hears(heard), "no")
+}
+
+fn test_the_old_owner_and_the_new_one_count_once_each() {
+  assert_eq(controller.joined(["a"], ["a"]), ["a"])
+  assert_eq(controller.joined(["b"], ["a", "b"]), ["b", "a"])
+}
+
+// ================================================================ finalizers
+
+let NAME = "cafe.example.com/account"
+
+fn test_work_before_a_resource_goes() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let heard: Channel[String] = channel()
+  let look = fn(m: ConfigMap) -> Next! {
+    with_finalizer(maps, m, NAME, fn(m: ConfigMap) -> Next! {
+      heard.send("open {m.metadata.finalizers.join(",")}")
+      controller.Done
+    }, fn(m: ConfigMap) -> ! {
+      heard.send("close {m.metadata.name}")
+    })
+  }
+  let made = maps.create(map("a"))
+  let _ = look(made)
+  assert_eq(hears(heard), "open {NAME}")
+  let _ = look(maps.get("a"))
+  assert_eq(hears(heard), "open {NAME}")
+  maps.delete("a")
+  let marked = maps.get("a")
+  let _ = look(marked)
+  assert_eq(hears(heard), "close a")
+  assert(not maps.delete_if_there("a"))
+
+  // Gone already, and one that never had it.
+  let _ = look(marked)
+  assert_eq(hears(heard), "close a")
+  var plain = marked
+  plain.metadata.finalizers = []
+  plain.metadata.namespace = ""
+  let _ = look(plain)
+  assert(silent(heard, 20))
+}

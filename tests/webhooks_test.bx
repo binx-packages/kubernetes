@@ -1,0 +1,166 @@
+import base64
+import calls.api.{Resource}
+import cluster.cluster
+import http
+import jsonvalue
+import resources.core_v1.{Pod}
+import resources.meta_v1.{ObjectMeta}
+import testing.pretend
+import time
+import webhooks.admission.{Admission, Verdict, admit, convert}
+import webhooks.definitions.{Column, Definition, Described, Rule}
+
+#[Described]
+type Topping {
+  name: String
+}
+
+#[Described(description: "What to make")]
+type EspressoSpec {
+  #[Rule(description: "How many shots", minimum: 1, maximum: 4, required: true)]
+  shots: Int = 1
+  #[Rule(choices: ["oat", "cow"])]
+  milk: String? = none
+  #[Rule(pattern: "^[a-z]+$", longest: 20)]
+  cup: String = ""
+  warm: Bool = true
+  weight: Float = 0.0
+  since: time.Time? = none
+  notes: List[String] = []
+  extra: Map[String, Int] = {}
+  toppings: List[Topping] = []
+  best: Topping? = none
+}
+
+#[Resource(group: "cafe.example.com", version: "v1", resource: "espressos")]
+type Espresso {
+  metadata: ObjectMeta = ObjectMeta()
+  spec: EspressoSpec = EspressoSpec()
+}
+
+fn at(v: jsonvalue.Value, path: String) -> String {
+  (v.path(path) ?? jsonvalue.string("nothing")).encode()
+}
+
+// ================================================================ definitions
+
+fn test_a_schema_from_a_type() {
+  let s = EspressoSpec.schema().value
+  assert_eq(at(s, "description"), '"What to make"')
+  assert_eq(at(s, "required"), '["shots"]')
+  assert_eq(at(s, "properties.shots"), '{"type":"integer","format":"int64","description":"How many shots","minimum":1,"maximum":4}')
+  assert_eq(at(s, "properties.milk"), '{"type":"string","enum":["oat","cow"]}')
+  assert_eq(at(s, "properties.cup"), '{"type":"string","pattern":"^[a-z]+$","maxLength":20}')
+  assert_eq(at(s, "properties.warm.type"), '"boolean"')
+  assert_eq(at(s, "properties.weight.type"), '"number"')
+  assert_eq(at(s, "properties.since.format"), '"date-time"')
+  assert_eq(at(s, "properties.notes"), '{"type":"array","items":{"type":"string"}}')
+  assert_eq(at(s, "properties.extra.additionalProperties.type"), '"integer"')
+  assert_eq(at(s, "properties.best"), '{"x-kubernetes-preserve-unknown-fields":true}')
+
+  let full = EspressoSpec.schema().with_list("toppings", Topping.schema()).with_part("best", Topping.schema()).value
+  assert_eq(at(full, "properties.toppings.items.properties.name.type"), '"string"')
+  assert_eq(at(full, "properties.best.type"), '"object"')
+}
+
+fn test_a_cluster_is_told_about_a_kind() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let kind = Espresso.on(c).target.kind
+  let d = Definition(EspressoSpec.schema(), Topping.schema(), ["esp"], ["all"], [Column("Shots", ".spec.shots", "integer")], ".spec.shots", ".status.shots")
+  let m = definitions.manifest(kind, d)
+  assert_eq(at(m, "metadata.name"), '"espressos.cafe.example.com"')
+  assert_eq(at(m, "spec.names"), '{"kind":"Espresso","listKind":"EspressoList","plural":"espressos","singular":"espresso","shortNames":["esp"],"categories":["all"]}')
+  assert_eq(at(m, "spec.versions[0].subresources"), '{"status":{},"scale":{"specReplicasPath":".spec.shots","statusReplicasPath":".status.shots"}}')
+  assert_eq(at(m, "spec.versions[0].additionalPrinterColumns"), '[{"name":"Shots","type":"integer","jsonPath":".spec.shots"}]')
+
+  // A pretend cluster never says that it's there by itself.
+  let ended: ! = c.define(kind, Definition(EspressoSpec.schema()), 50)
+  match ended {
+    ok -> assert(false)
+    err(e) -> assert(e.message.contains("isn't as wanted"))
+  }
+  assert_eq(Espresso.on(c).list().len(), 0)
+  there.set("\{apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: \{name: espressos.cafe.example.com\}, spec: \{group: cafe.example.com, names: \{kind: Espresso, plural: espressos\}, versions: [\{name: v1\}]\}, status: \{conditions: [\{type: NamesAccepted, status: 'True'\}, \{type: Established, status: 'True'\}]\}\}")
+}
+
+fn test_a_definition_that_is_there() {
+  let there = jsonvalue.parse('{"status":{"conditions":[{"type":"Other","status":"True"},{"type":"Established","status":"True"}]}}') ?? jsonvalue.Null
+  assert(definitions.is_established(there))
+  assert(not definitions.is_established(jsonvalue.Null))
+}
+
+// ================================================================ admission
+
+fn review(rest: String) -> http.Request {
+  http.incoming("POST", "/admit").with_body("\{\"kind\":\"AdmissionReview\",\"request\":\{\"uid\":\"u1\",\"name\":\"web\",\"namespace\":\"montreal\",\"userInfo\":\{\"username\":\"ada\",\"groups\":[\"team\"]\}{rest}\}\}", "application/json")
+}
+
+fn answer(rest: String, decide: fn(Admission[Pod]) -> Verdict[Pod]!) -> jsonvalue.Value! {
+  let pods = cluster.at("http://localhost:1")?.pods()
+  let r = admit(pods, review(rest), decide)
+  assert_eq(r.code, 200)
+  jsonvalue.parse(r.body)?.get("response") ?? jsonvalue.Null
+}
+
+let POD = ',"operation":"CREATE","oldObject":null,"dryRun":true,"subResource":null,"object":{"metadata":{"name":"web","labels":{"a":"b"}},"spec":{"containers":[{"name":"a","image":"x"}]}}'
+
+fn test_yes_and_no() -> ! {
+  let yes = answer(POD, fn(a: Admission[Pod]) -> Verdict[Pod]! {
+    assert_eq(a.user.username, "ada")
+    assert_eq("{a.namespace}/{a.name} {a.part}{a.operation} {a.dry_run}", "montreal/web CREATE true")
+    assert_eq((a.item ?? Pod()).spec.containers[0].image, "x")
+    admission.Allow
+  })
+  assert_eq(yes.encode(), '{"uid":"u1","allowed":true}')
+  let careful = answer(POD, fn(_a: Admission[Pod]) -> Verdict[Pod]! { admission.AllowWith(["use a version"]) })
+  assert_eq(careful.encode(), '{"uid":"u1","allowed":true,"warnings":["use a version"]}')
+  let no = answer(POD, fn(_a: Admission[Pod]) -> Verdict[Pod]! { admission.Deny("not in Laval") })
+  assert_eq(no.encode(), '{"uid":"u1","allowed":false,"status":{"message":"not in Laval","code":403}}')
+  let failed = answer(POD, fn(_a: Admission[Pod]) -> Verdict[Pod]! { Unavailable("the list is away") })
+  assert_eq(at(failed, "status.message"), '"the list is away"')
+}
+
+fn test_another_one_instead() -> ! {
+  let v = answer(POD, fn(a: Admission[Pod]) -> Verdict[Pod]! {
+    var p = a.item ?? Pod()
+    p.metadata.labels["team"] = "night"
+    admission.Instead(p)
+  })
+  assert_eq(at(v, "patchType"), '"JSONPatch"')
+  let steps = base64.decode((v.get("patch") ?? jsonvalue.Null).as_string() ?? "") ?? "".to_bytes()
+  assert_eq(steps.to_string_lossy(), '[{"op":"add","path":"/metadata/labels/team","value":"night"}]')
+
+  // What is deleted has nothing to change.
+  let gone = answer(',"operation":"DELETE","object":null,"oldObject":{"metadata":{"name":"web"}}', fn(a: Admission[Pod]) -> Verdict[Pod]! {
+    assert_eq((a.before ?? Pod()).metadata.name, "web")
+    admission.Instead(Pod())
+  })
+  assert_eq(at(gone, "patch"), "\"{base64.encode("[]".to_bytes())}\"")
+}
+
+fn test_a_request_that_is_not_a_clusters() -> ! {
+  let pods = cluster.at("http://localhost:1")?.pods()
+  let never = fn(_a: Admission[Pod]) -> Verdict[Pod]! { admission.Allow }
+  for body in ["words", "\{\}", '{"request":{"uid":"u","operation":"DANCE"}}', '{"request":{"uid":"u","object":{"metadata":7}}}'] {
+    assert_eq(admit(pods, http.incoming("POST", "/").with_body(body, "application/json"), never).code, 400)
+  }
+}
+
+// ================================================================ versions
+
+fn test_turning_versions() {
+  let ask = fn(body: String) => http.incoming("POST", "/convert").with_body(body, "application/json")
+  let turn = fn(v: jsonvalue.Value, version: String) -> jsonvalue.Value! {
+    if version.ends_with("v9") {
+      return Invalid("no such version")
+    }
+    v.with("turned", jsonvalue.bool(true))
+  }
+  let good = convert(ask('{"request":{"uid":"u","desiredAPIVersion":"cafe.example.com/v2","objects":[{"apiVersion":"cafe.example.com/v1"}]}}'), turn)
+  assert_eq(good.body, '{"apiVersion":"apiextensions.k8s.io/v1","kind":"ConversionReview","response":{"uid":"u","result":{"status":"Success"},"convertedObjects":[{"apiVersion":"cafe.example.com/v2","turned":true}]}}')
+  let bad = convert(ask('{"request":{"uid":"u","desiredAPIVersion":"cafe.example.com/v9","objects":[{}]}}'), turn)
+  assert(bad.body.contains('"result":{"status":"Failed","message":"no such version"}'))
+  assert_eq(convert(ask("words"), turn).code, 400)
+  assert_eq(convert(ask("\{\}"), turn).code, 400)
+}

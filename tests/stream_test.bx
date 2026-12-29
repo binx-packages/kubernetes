@@ -1,0 +1,241 @@
+import cluster.answers
+import cluster.cluster.{Cluster}
+import http
+import resources.core_v1.{ConfigMap}
+import resources.meta_v1.{ObjectMeta}
+import shared
+import testing.pretend
+import tests.helping
+import time
+import watching.stream.{Change, Watching}
+
+fn map(name: String) -> ConfigMap {
+  ConfigMap(metadata: ObjectMeta(name: name))
+}
+
+// The same, quickly.
+fn quick() -> Watching {
+  Watching(seconds: 5, patience_ms: 1_000, first_pause_ms: 10, longest_pause_ms: 20)
+}
+
+fn told(c: Change[ConfigMap]) -> String {
+  match c {
+    Everything(items) -> {
+      var names: List[String] = []
+      for m in items {
+        names.push(m.metadata.name)
+      }
+      "all {names.join(" ")}"
+    }
+    Applied(m) -> "+{m.metadata.name}"
+    Deleted(m) -> "-{m.metadata.name}"
+    Trouble(e) -> "! {e.message}"
+  }
+}
+
+fn next(w: stream.Watch[ConfigMap]) -> String {
+  match w.changes.receive_within(5_000) {
+    Message(c) -> told(c)
+    TimedOut -> "nothing"
+    Closed -> "over"
+  }
+}
+
+// ================================================================ with a cluster
+
+fn test_a_watch_lists_and_follows() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a"))
+  let w = maps.watch()
+  assert_eq(next(w), "all a")
+  let _ = maps.create(map("b"))
+  let _ = maps.merge("a", {"data": {"x": "y"}})
+  maps.delete("b")
+  assert_eq(next(w), "+b")
+  assert_eq(next(w), "+a")
+  assert_eq(next(w), "-b")
+  w.stop()
+  assert_eq(next(w), "over")
+}
+
+fn test_a_watch_goes_on_after_the_connection_ended() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let w = maps.watch_with(quick())
+  assert_eq(next(w), "all ")
+  let _ = maps.create(map("a"))
+  assert_eq(next(w), "+a")
+  there.drop_watches()
+  let _ = maps.create(map("b"))
+  assert_eq(next(w), "+b")
+  let lists = "GET /api/v1/namespaces/default/configmaps"
+  var count = 0
+  for one in there.requests() {
+    count += one == lists ? 1 : 0
+  }
+  assert_eq(count, 1)
+}
+
+fn test_a_state_that_was_forgotten_is_listed_again() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a"))
+  let w = maps.watch_with(quick())
+  assert_eq(next(w), "all a")
+  there.forget()
+  there.drop_watches()
+  assert_eq(next(w), "all a")
+}
+
+fn test_a_watch_can_start_from_a_state() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let from = maps.listed()?.metadata.resourceVersion
+  let _ = maps.create(map("a"))
+  var how = quick()
+  how.from = from
+  let w = maps.watch_with(how)
+  assert_eq(next(w), "+a")
+}
+
+fn test_what_goes_wrong_is_told_and_tried_again() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().with_attempts(1).config_maps()
+  there.fail(500, "InternalError", "no list", 1, 0)
+  let w = maps.watch_with(quick())
+  assert_eq(next(w), "! no list")
+  assert_eq(next(w), "all ")
+  there.fail(503, "ServiceUnavailable", "no watch", 1, 0)
+  there.drop_watches()
+  assert_eq(next(w), "! no watch")
+  let _ = maps.create(map("a"))
+  assert_eq(next(w), "+a")
+}
+
+fn test_a_watch_ends_with_who_asked_for_it() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let out: Channel[Channel[Change[ConfigMap]]] = channel()
+  spawn briefly(there.cluster(), out)
+  let changes = out.receive() ?? panic("no channel")
+  time.sleep(50)
+  let _ = changes.receive_within(1_000)
+  let _ = maps.create(map("late"))
+  match changes.receive_within(200) {
+    TimedOut -> {}
+    _ -> assert(false)
+  }
+}
+
+fn briefly(c: Cluster, out: Channel[Channel[Change[ConfigMap]]]) {
+  out.send(c.config_maps().watch().changes)
+}
+
+fn test_following_until_the_program_has_enough() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let ended: ! = maps.follow(Watching(), fn(_c: Change[ConfigMap]) -> ! { return error("enough") })
+  match ended {
+    ok -> assert(false)
+    err(e) -> assert_eq(e.message, "enough")
+  }
+  let _ = maps.create(map("a"))
+  let count = shared.number(0)
+  let later: ! = maps.follow(Watching(from: "1"), fn(_c: Change[ConfigMap]) -> ! {
+    if count.add(1) == 1 {
+      let _ = maps.create(map("b"))
+      return
+    }
+    return error("enough")
+  })
+  match later {
+    ok -> assert(false)
+    err(e) -> assert_eq(e.message, "enough")
+  }
+}
+
+// ================================================================ line by line
+
+// What a watch makes of an answer that comes in these pieces.
+fn heard(pieces: List[String], how: Watching) -> List[String]! {
+  let c = helping.answering(fn(_req: http.Request) -> http.Response {
+    http.stream("application/json", fn(out: http.Stream) {
+      for piece in pieces {
+        out.write(piece)
+        time.sleep(2)
+      }
+    })
+  })
+  let api = c.config_maps()
+  let got: Channel[String] = channel()
+  let end = stream.once(api.target, api.form, "5", how, fn(change: Change[ConfigMap]) -> ! { got.send(told(change)) })
+  got.close()
+  var out: List[String] = []
+  while true {
+    match got.receive() {
+      some(one) -> out.push(one)
+      none -> break
+    }
+  }
+  match end.error {
+    some(e) -> out.push("{answers.reason_of(e)}: {e.message}")
+    none -> {}
+  }
+  out.push("at {end.version}")
+  out
+}
+
+fn line(type_: String, name: String, version: Int) -> String {
+  "\{\"type\":\"{type_}\",\"object\":\{\"metadata\":\{\"name\":\"{name}\",\"resourceVersion\":\"{version}\"\}\}\}\n"
+}
+
+fn test_lines_that_come_in_pieces() -> ! {
+  let one = line("ADDED", "a", 6)
+  assert_eq(heard([one.slice(0, 20), one.slice(20, one.len()) + "\n" + line("DELETED", "b", 7)], quick()), ["+a", "-b", "at 7"])
+}
+
+fn test_marks_and_news_that_nobody_knows() -> ! {
+  assert_eq(heard([line("BOOKMARK", "", 9), line("PARADE", "x", 10), "\{\"type\":\"BOOKMARK\"\}\n", "nonsense\n"], quick()), ["at 9"])
+  assert_eq(heard(["\{ \"type\": \"MODIFIED\", \"object\": \{\"metadata\": \{\"name\": \"a\"\}\}\}\n"], quick()), ["+a", "at 5"])
+}
+
+fn test_a_watch_that_says_why_it_ends() -> ! {
+  let over = "\{\"type\":\"ERROR\",\"object\":\{\"kind\":\"Status\",\"code\":410,\"reason\":\"Expired\",\"message\":\"too old\"\}\}\n"
+  assert_eq(heard([line("ADDED", "a", 6), over], quick()), ["+a", "Expired: too old", "at 6"])
+  let e = answers.failure_in_event(over, "")
+  assert(stream.is_gone(e))
+  assert(not stream.is_gone(Unavailable("x")))
+}
+
+fn test_a_change_that_cannot_be_read_or_kept() -> ! {
+  let bad = heard(["\{\"type\":\"ADDED\",\"object\":7\}\n"], quick())
+  assert(bad[0].starts_with("Other: the server's answer isn't a ConfigMap"))
+  var small = quick()
+  small.max_change = 10
+  let large = heard(["x".repeat(50)], small)
+  assert(large[0].contains("larger than the 10 bytes allowed"))
+}
+
+fn test_a_watch_of_nowhere() -> ! {
+  let api = cluster.at("http://127.0.0.1:1")?.in_namespace("a/b").config_maps()
+  let end = stream.once(api.target, api.form, "5", quick(), fn(_c: Change[ConfigMap]) -> ! { return })
+  assert_eq(end.version, "5")
+  assert((end.error ?? error("nothing")).message.contains("can't be one"))
+}
+
+fn test_a_watch_that_always_ends_at_once_is_not_asked_in_a_hurry() -> ! {
+  let count = shared.number(0)
+  let c = helping.answering(fn(req: http.Request) -> http.Response {
+    if req.query_string.contains("watch=1") {
+      let _ = count.add(1)
+      return http.text("")
+    }
+    helping.json(200, '{"metadata":{"resourceVersion":"5"},"items":[]}')
+  })
+  let w = c.config_maps().watch_with(Watching(first_pause_ms: 200, longest_pause_ms: 5_000))
+  assert_eq(next(w), "all ")
+  time.sleep(700)
+  assert(count.get() < 6)
+  assert(count.get() > 0)
+}

@@ -1,0 +1,194 @@
+import cluster.cluster.{Cluster}
+import controllers.leading.{Leading, lead}
+import controllers.recorder
+import calls.target
+import resources.coordination_v1.{Lease}
+import resources.core_v1.{ConfigMap}
+import resources.meta_v1.{ObjectMeta}
+import process
+import testing.pretend
+import tests.helping
+import time
+
+fn quick(name: String) -> Leading {
+  Leading("cafe", identity: name, length_ms: 900, give_up_ms: 300, every_ms: 20)
+}
+
+fn why(got: !) -> String {
+  match got {
+    ok -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+fn hears(heard: Channel[String]) -> String {
+  match heard.receive_within(8_000) {
+    Message(text) -> text
+    _ -> "nothing"
+  }
+}
+
+fn holder(c: Cluster) -> String {
+  let lease: Lease = c.leases().get("cafe") ?? Lease()
+  lease.spec.holderIdentity ?? ""
+}
+
+fn candidate(c: Cluster, name: String, heard: Channel[String], ms: Int) {
+  let ended: ! = lead(c, quick(name), fn() -> ! {
+    heard.send("{name} leads")
+    time.sleep(ms)
+  })
+  heard.send("{name}: {why(ended)}")
+}
+
+// ================================================================ who leads
+
+fn test_one_leads_and_gives_it_back() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let heard: Channel[String] = channel()
+  spawn candidate(c, "one", heard, 150)
+  assert_eq(hears(heard), "one leads")
+  assert_eq(holder(c), "one")
+  spawn candidate(c, "two", heard, 10)
+  assert_eq(hears(heard), "one: it worked")
+  assert_eq(hears(heard), "two leads")
+  assert_eq(hears(heard), "two: it worked")
+  assert_eq(holder(c), "")
+  assert_eq(c.leases().get("cafe")?.spec.leaseTransitions, 1)
+}
+
+fn test_a_leader_that_went_away_is_replaced() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let heard: Channel[String] = channel()
+  let first = spawn candidate(c, "one", heard, 60_000)
+  assert_eq(hears(heard), "one leads")
+  first.stop()
+  let start = time.now_ms()
+  let told: Channel[String] = channel()
+  var how = quick("two")
+  how.on_leader = fn(name: String) { told.send(name) }
+  lead(c, how, fn() -> ! { heard.send("two leads") })
+  assert_eq(hears(heard), "two leads")
+  assert(time.now_ms() - start >= 600)
+  assert_eq(hears(told), "one")
+  assert_eq(hears(told), "two")
+}
+
+fn test_a_leader_whose_lease_was_taken_stops() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let heard: Channel[String] = channel()
+  let told: Channel[String] = channel()
+  var how = quick("one")
+  how.on_leader = fn(name: String) { told.send(name) }
+  spawn take_later(c, heard)
+  let ended: ! = lead(c, how, fn() -> ! {
+    heard.send("leads")
+    time.sleep(60_000)
+    heard.send("still there")
+  })
+  assert_eq(why(ended), "this copy leads no more: another copy has the lease now")
+  assert_eq(hears(told), "one")
+  assert_eq(hears(told), "two")
+}
+
+fn take_later(c: Cluster, heard: Channel[String]) {
+  let _ = heard.receive()
+
+  // A change that takes nothing: it goes on.
+  let _: Lease! = c.leases().merge("cafe", {"metadata": {"labels": {"a": "b"}}})
+  time.sleep(100)
+  let _: Lease! = c.leases().merge("cafe", {"spec": {"holderIdentity": "two"}})
+}
+
+fn test_a_leader_that_cannot_renew_stops_in_time() -> ! {
+  let there = pretend.pretend()
+  let heard: Channel[String] = channel()
+  spawn break_later(there, heard)
+  let start = time.now_ms()
+  let ended: ! = lead(there.cluster(), quick("one"), fn() -> ! {
+    heard.send("leads")
+    time.sleep(60_000)
+  })
+  assert_eq(why(ended), "this copy leads no more: the lease couldn't be renewed for 300 ms")
+  assert(time.now_ms() - start < 5_000)
+}
+
+fn break_later(there: pretend.Pretend, heard: Channel[String]) {
+  let _ = heard.receive()
+  there.fail(500, "InternalError", "out", 1_000, 0)
+}
+
+fn test_a_conflict_that_nobody_can_explain_is_tried_again() -> ! {
+  // Made, then changed by somebody, then not to be read, and then ours all along.
+  let mine = helping.json(200, '{"metadata":{"name":"cafe","resourceVersion":"6"},"spec":{"holderIdentity":"one"}}')
+  let answers = [helping.refusal(404, "NotFound", "no lease"), mine, helping.refusal(409, "Conflict", "changed"), helping.refusal(500, "InternalError", "out"), mine]
+  let c = helping.answering(helping.in_turn(answers))
+  assert_eq(why(lead(c, quick("one"), fn() -> ! { time.sleep(150) })), "it worked")
+}
+
+fn test_work_that_panics_gives_the_lease_back() -> ! {
+  let there = pretend.pretend()
+  let ended: ! = lead(there.cluster(), quick("one"), fn() -> ! { panic("a mistake") })
+  assert_eq(why(ended), "the leader's work panicked")
+  assert_eq(holder(there.cluster()), "")
+}
+
+fn test_what_cannot_work_is_said_at_once() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let nothing = fn() -> ! { return }
+  assert(why(lead(c, Leading(""), nothing)).starts_with("a lease has a name"))
+  assert(why(lead(c, Leading("cafe", length_ms: 5_000), nothing)).starts_with("a lease has a name"))
+  there.fail(403, "Forbidden", "no leases for you", 1, 0)
+  assert_eq(why(lead(c, quick("one"), nothing)), "no leases for you")
+
+  // A cluster that's away for a moment is waited for; and the name comes by itself.
+  there.fail(500, "InternalError", "out", 1, 0)
+  assert_eq(why(lead(c.with_attempts(1), Leading("cafe", every_ms: 10), nothing)), "it worked")
+}
+
+fn test_another_copy_is_quicker() -> ! {
+  // The lease isn't there, making it is refused, and then it's another copy's.
+  let gone = helping.refusal(404, "NotFound", "no lease")
+  let there = helping.refusal(409, "AlreadyExists", "it is there")
+  let theirs = helping.json(200, '{"metadata":{"name":"cafe","resourceVersion":"5"},"spec":{"holderIdentity":"two","leaseDurationSeconds":0}}')
+  let mine = helping.json(200, '{"metadata":{"name":"cafe","resourceVersion":"6"},"spec":{"holderIdentity":"one"}}')
+  let c = helping.answering(helping.in_turn([gone, there, theirs, there, theirs, mine]))
+  let heard: Channel[String] = channel()
+  assert_eq(why(lead(c, quick("one"), fn() -> ! { heard.send("leads") })), "it worked")
+  assert_eq(hears(heard), "leads")
+}
+
+// ================================================================ events
+
+fn test_events_are_told_and_counted() -> ! {
+  let there = pretend.pretend()
+  let c = there.cluster()
+  let made = c.config_maps().create(ConfigMap(metadata: ObjectMeta(name: "menu")))
+  let r = recorder.recorder(c, "cafe-robot")
+  let about = c.config_maps().reference(made)
+  r.tell(about, "Normal", "Opened", "The shop is open")
+  r.tell(about, "Normal", "Opened", "The shop is open")
+  r.tell(about, "Warning", "Late", "The milk is late")
+  let events = c.events().list()
+  assert_eq(events.len(), 2)
+  var counts: List[Int] = []
+  for e in events {
+    assert_eq(e.involvedObject.name, "menu")
+    assert_eq(e.reportingComponent, "cafe-robot")
+    counts.push(e.count ?? 0)
+  }
+  counts.sort()
+  assert_eq(counts, [1, 2])
+
+  // Those that a cluster threw away begin again.
+  c.events().delete_all(target.Deleting())
+  r.tell(about, "Normal", "Opened", "The shop is open")
+  assert_eq(c.events().list()?[0].count, 1)
+  there.fail(403, "Forbidden", "no events", 2, 0)
+  assert_eq(why(r.tell(about, "Normal", "Opened", "The shop is open")), "no events")
+  assert_eq(why(r.tell(about, "Normal", "Closed", "Good night")), "no events")
+}

@@ -1,0 +1,105 @@
+import controllers.queue.{Counts, Line}
+
+fn drain(start: Line) -> List[String] {
+  var line = start
+  var out: List[String] = []
+  while true {
+    let key = line.next()
+    match key {
+      some(k) -> out.push(k)
+      none -> return out
+    }
+  }
+}
+
+fn test_a_name_is_there_once() {
+  var line = Line()
+  line.add("a")
+  line.add("b")
+  line.add("a")
+  assert_eq(drain(line), ["a", "b"])
+}
+
+fn test_what_happens_while_it_runs_makes_it_come_again() {
+  var line = Line()
+  line.add("a")
+  let _ = line.next()
+  line.add("a")
+  line.add("a")
+  assert_eq(line.ready, [])
+  line.done("a", -1, 0)
+  assert_eq(drain(line), ["a"])
+  line.done("a", -1, 0)
+}
+
+fn test_a_moment_to_come() {
+  var line = Line()
+  line.add_at("a", 500)
+  line.add_at("a", 900)
+  line.add_at("a", 300)
+  assert_eq(line.quiet_ms(100, 1_000), 200)
+  assert_eq(line.quiet_ms(100, 50), 50)
+  assert_eq(line.quiet_ms(900, 1_000), 0)
+  line.tick(299)
+  assert_eq(line.ready, [])
+  line.tick(300)
+  assert_eq(drain(line), ["a"])
+
+  // Something that happens now doesn't wait for it.
+  line = Line()
+  line.add_at("b", 500)
+  line.add("b")
+  line.add_at("b", 600)
+  assert_eq(line.later, {})
+  assert_eq(drain(line), ["b"])
+}
+
+fn test_a_moment_that_comes_while_it_runs_waits() {
+  var line = Line()
+  line.add("a")
+  let _ = line.next()
+  line.add_at("a", 10)
+  assert_eq(line.quiet_ms(50, 1_000), 1_000)
+  line.tick(50)
+  assert_eq(line.ready, [])
+  line.done("a", -1, 50)
+  line.tick(50)
+  assert_eq(drain(line), ["a"])
+}
+
+fn test_each_failure_waits_longer() {
+  var line = Line(100, 1_000)
+  var pauses: List[Int] = []
+  for _ in 0..6 {
+    line.add("a")
+    let _ = line.next()
+    line.add("a")
+    line.lost("a", 0)
+    pauses.push(line.later["a"] ?? -1)
+  }
+  assert_eq(pauses, [100, 200, 400, 800, 1_000, 1_000])
+
+  // It went well once: from the start.
+  line.add("a")
+  let _ = line.next()
+  line.done("a", 5_000, 0)
+  assert_eq(line.later["a"], 5_000)
+  line.tick(5_000)
+  let _ = line.next()
+  line.lost("a", 0)
+  assert_eq(line.later["a"], 100)
+}
+
+fn test_the_process_that_keeps_it() {
+  let q = queue.start(Line(1, 1))
+  let mine: Channel[String] = channel(1)
+  q.add("a")
+  assert_eq(q.next(mine), "a")
+  q.lost("a")
+  assert_eq(q.next(mine), "a")
+  q.went("a", -1)
+  q.add_later("b", 1)
+  assert_eq(q.next(mine), "b")
+  assert_eq(q.counts(), Counts(0, 0, 1, 1, 1))
+  q.mail.send(queue.Over)
+}

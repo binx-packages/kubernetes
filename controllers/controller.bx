@@ -81,10 +81,7 @@ type Controller[T] {
         // Both its old owner and its new one, when that is what changed.
         match news {
           Added(item) -> add_all(q, keys(item))
-          Updated(before, item) -> {
-            add_all(q, keys(before))
-            add_all(q, keys(item))
-          }
+          Updated(before, item) -> add_all(q, joined(keys(item), keys(before)))
           Removed(item) -> add_all(q, keys(item))
         }
       }
@@ -275,6 +272,17 @@ private fn add_all(q: Queue, keys: List[String]) {
   for key in keys {
     q.add(key)
   }
+}
+
+// Each once: a name that's added twice may be looked at twice.
+private fn joined(keys: List[String], more: List[String]) -> List[String] {
+  var out = keys
+  for key in more {
+    if not out.contains(key) {
+      out.push(key)
+    }
+  }
+  out
 }
 
 // The keys of the owners of this kind that control it.

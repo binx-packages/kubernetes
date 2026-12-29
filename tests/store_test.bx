@@ -1,0 +1,199 @@
+import cluster.cluster.{Cluster}
+import resources.apps_v1.{DaemonSet, Deployment, StatefulSet}
+import resources.batch_v1.{Job}
+import resources.core_v1.{ConfigMap, Pod}
+import resources.meta_v1.{ObjectMeta}
+import json
+import shared
+import testing.pretend
+import time
+import watching.store.{Keeping, News, Store}
+import watching.stream.{Watching}
+import watching.waiting
+
+fn map(name: String, day: String) -> ConfigMap {
+  ConfigMap(metadata: ObjectMeta(name: name), data: {"day": day})
+}
+
+fn quick() -> Watching {
+  Watching(first_pause_ms: 10, longest_pause_ms: 20)
+}
+
+fn names(list: List[ConfigMap]) -> List[String] {
+  var out: List[String] = []
+  for m in list {
+    out.push(m.metadata.name)
+  }
+  out
+}
+
+fn why[T](got: T!) -> String {
+  match got {
+    ok(_) -> "it worked"
+    err(e) -> e.message
+  }
+}
+
+// ================================================================ the store
+
+fn test_a_store_is_full_at_once_and_follows() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("b", "monday"))
+  let _ = maps.create(map("a", "monday"))
+  let heard: Channel[String] = channel()
+  let s = maps.store_with(Keeping(
+    indexes: {"day": fn(m: ConfigMap) => [m.data["day"] ?? ""]},
+    on_news: fn(n: News[ConfigMap]) {
+      heard.send(match n {
+        Added(m) -> "+{m.metadata.name}"
+        Updated(old, m) -> "{old.data["day"] ?? ""}>{m.data["day"] ?? ""}"
+        Removed(m) -> "-{m.metadata.name}"
+      })
+    },
+    watching: quick(),
+  ))
+  assert_eq(names(s.list()), ["a", "b"])
+  assert_eq(names(s.by("day", "monday")), ["a", "b"])
+  assert_eq(s.by("day", "friday").len(), 0)
+  let _ = heard.receive()
+  let _ = heard.receive()
+
+  let _ = maps.merge("a", {"data": {"day": "friday"}})
+  assert_eq(heard.receive(), "monday>friday")
+  assert_eq(names(s.by("day", "monday")), ["b"])
+  assert_eq(names(s.by("day", "friday")), ["a"])
+  assert_eq((s.get("a") ?? ConfigMap()).data["day"], "friday")
+  assert_eq((s.get_in("default", "a") ?? ConfigMap()).data["day"], "friday")
+  assert_eq((s.get_key("default/a") ?? ConfigMap()).data["day"], "friday")
+  assert_eq(names(s.matching(fn(m: ConfigMap) => m.metadata.name == "b")), ["b"])
+  assert(s.age_ms() < 60_000)
+
+  // What went away while nobody listened is found out.
+  maps.delete("a")
+  assert_eq(heard.receive(), "-a")
+  s.stop()
+}
+
+fn test_what_changed_during_a_gap() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a", "1"))
+  let _ = maps.create(map("b", "1"))
+  let heard: Channel[String] = channel()
+  let trouble: Channel[String] = channel()
+  let s = maps.store_with(Keeping(
+    on_news: fn(n: News[ConfigMap]) {
+      heard.send(match n {
+        Added(m) -> "+{m.metadata.name}"
+        Updated(_, m) -> "~{m.metadata.name}"
+        Removed(m) -> "-{m.metadata.name}"
+      })
+    },
+    on_trouble: fn(e: Error) { trouble.send(e.message) },
+    watching: quick(),
+  ))
+  let _ = heard.receive()
+  let _ = heard.receive()
+
+  // The watch can't come back until all this has happened.
+  there.fail(403, "Forbidden", "not now", 6, 0)
+  there.drop_watches()
+  assert_eq(trouble.receive(), "not now")
+  there.set("---\n\{apiVersion: v1, kind: ConfigMap, metadata: \{name: b\}, data: \{day: '2'\}\}\n---\n\{apiVersion: v1, kind: ConfigMap, metadata: \{name: c\}\}\n")
+  there.forget()
+  assert_eq(heard.receive(), "~b")
+  assert_eq(heard.receive(), "+c")
+  assert_eq(s.len(), 3)
+}
+
+fn test_everything_again_takes_out_what_is_gone() -> ! {
+  // Without a network: the store's own rules.
+  let c = pretend.pretend()?.cluster()
+  let maps = c.config_maps()
+  let w = store.Work(shared.table(), shared.table(), shared.number(0), maps.form, Keeping())
+  w.take(stream.Everything([map("a", "1"), map("b", "1")]))
+  w.take(stream.Everything([map("b", "2")]))
+  assert_eq(w.items.keys(), ["b"])
+  w.take(stream.Deleted(map("nobody", "")))
+  w.take(stream.Trouble(error("x")))
+  assert_eq(w.items.len(), 1)
+}
+
+fn test_a_store_that_cannot_start() -> ! {
+  let there = pretend.pretend()
+  there.fail(403, "Forbidden", "configmaps is forbidden", 100, 0)
+  let got: Store[ConfigMap]! = there.cluster().config_maps().store()
+  assert_eq(why(got), "configmaps is forbidden")
+
+  let slow: Store[ConfigMap]! = there.cluster().config_maps().store_with(Keeping(start_ms: 0))
+  assert_eq(why(slow), "the first list of configmaps took longer than 0 ms")
+}
+
+fn test_a_store_of_what_has_no_namespace() -> ! {
+  let there = pretend.pretend()
+  there.set("\{apiVersion: v1, kind: Node, metadata: \{name: node-1\}\}")
+  let s = there.cluster().nodes().store()
+  assert_eq(s.keys(), ["node-1"])
+  assert_eq((s.get("node-1") ?? core_v1.Node()).metadata.name, "node-1")
+}
+
+// ================================================================ waiting
+
+fn later(there: pretend.Pretend, text: String) {
+  time.sleep(50)
+  let _: ! = there.set(text)
+}
+
+fn test_waiting_for_a_pod() -> ! {
+  let there = pretend.pretend()
+  let pods = there.cluster().pods()
+  spawn later(there, "\{apiVersion: v1, kind: Pod, metadata: \{name: web\}, status: \{phase: Running, conditions: [\{type: Ready, status: 'True'\}]\}\}")
+  assert_eq(pods.wait_for("web", 5_000, waiting.pod_is_ready)?.metadata.name, "web")
+  assert_eq(why(pods.wait_for("web", 50, waiting.pod_is_done)), "Pod web isn't as wanted after 50 ms")
+  spawn gone(there.cluster())
+  pods.fields("metadata.namespace=default").wait_until_gone("web", 5_000)
+  pods.wait_until_gone("web", 5_000)
+  assert(why(pods.wait_for("a/b", 50, waiting.pod_is_ready)).contains("can't be one"))
+}
+
+fn gone(c: Cluster) {
+  time.sleep(50)
+  let _: ! = c.pods().delete("web")
+}
+
+fn test_waiting_ends_when_it_may_not() -> ! {
+  let there = pretend.pretend()
+  there.fail(403, "Forbidden", "you may not", 1, 0)
+  assert_eq(why(there.cluster().pods().wait_for("web", 5_000, waiting.pod_is_ready)), "you may not")
+
+  // Something else is waited for.
+  there.set("\{apiVersion: v1, kind: Pod, metadata: \{name: web\}, status: \{phase: Running\}\}")
+  there.fail(500, "InternalError", "a hiccup", 1, 0)
+  assert_eq(there.cluster().with_attempts(1).pods().wait_for("web", 5_000, waiting.pod_is_running)?.metadata.name, "web")
+}
+
+fn test_the_usual_wishes() -> ! {
+  let p = fn(t: String) -> Pod! { json.decode(t) }
+  assert(not waiting.pod_is_ready(p("\{\}")))
+  assert(not waiting.pod_is_ready(p('{"status":{"conditions":[{"type":"Ready","status":"False"}]}}')))
+  assert(waiting.pod_is_done(p('{"status":{"phase":"Succeeded"}}')))
+  assert(waiting.pod_is_done(p('{"status":{"phase":"Failed"}}')))
+  assert(not waiting.pod_is_done(p("\{\}")))
+
+  let d = fn(t: String) -> Deployment! { json.decode(t) }
+  assert(waiting.deployment_is_ready(d('{"metadata":{"generation":2},"spec":{"replicas":2},"status":{"observedGeneration":2,"updatedReplicas":2,"replicas":2,"availableReplicas":2}}')))
+  assert(not waiting.deployment_is_ready(d('{"metadata":{"generation":3},"spec":{"replicas":2},"status":{"observedGeneration":2,"updatedReplicas":2,"replicas":2,"availableReplicas":2}}')))
+  assert(not waiting.deployment_is_ready(d('{"spec":{},"status":{"updatedReplicas":1,"replicas":2,"availableReplicas":1}}')))
+
+  let s = fn(t: String) -> StatefulSet! { json.decode(t) }
+  assert(waiting.stateful_set_is_ready(s('{"spec":{},"status":{"updatedReplicas":1,"readyReplicas":1}}')))
+  assert(not waiting.stateful_set_is_ready(s("\{\}")))
+  let n = fn(t: String) -> DaemonSet! { json.decode(t) }
+  assert(waiting.daemon_set_is_ready(n('{"status":{"desiredNumberScheduled":3,"updatedNumberScheduled":3,"numberAvailable":3}}')))
+  assert(not waiting.daemon_set_is_ready(n('{"status":{"desiredNumberScheduled":3,"numberAvailable":3}}')))
+
+  let j = fn(t: String) -> Job! { json.decode(t) }
+  assert(waiting.job_is_complete(j('{"status":{"conditions":[{"type":"Failed","status":"False"},{"type":"Complete","status":"True"}]}}')))
+  assert(waiting.job_has_failed(j('{"status":{"conditions":[{"type":"Failed","status":"True"}]}}')))
+}
