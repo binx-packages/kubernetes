@@ -5,6 +5,7 @@ import resources.meta_v1.{ObjectMeta}
 import calls.values
 import testing.pretend.{Pretend, Pretending}
 import time
+import websocket
 
 fn why(got: !) -> String {
   match got {
@@ -99,4 +100,18 @@ fn test_the_last_lines() {
   assert_eq(pretend.last_lines("a\nb\nc", 2), "b\nc")
   assert_eq(pretend.last_lines("a\nb", 9), "a\nb")
   assert_eq(pretend.last_lines("a\nb", -1), "a\nb")
+}
+
+fn test_a_command_whose_input_is_no_input() -> ! {
+  // A text, where only bytes make sense: the command isn't run, and the
+  // connection ends.
+  let there = pretend.pretend()
+  there.set("\{apiVersion: v1, kind: Pod, metadata: \{name: menu, namespace: default\}\}")
+  let ws = websocket.connect_with("ws://127.0.0.1:{there.port}/api/v1/namespaces/default/pods/menu/exec?command=cat&stdin=true", websocket.Options(protocols: ["v5.channel.k8s.io"]), http.request())
+  ws.send("latte")
+  match ws.receive() {
+    ok(some(_)) -> assert(false)
+    ok(none) -> {}
+    err(_) -> {}
+  }
 }
