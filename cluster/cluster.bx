@@ -266,7 +266,7 @@ type Cluster {
       if r.successful() {
         return r
       }
-      let e = answers.failure(r, ask.what ?: "{ask.method} {ask.path}")
+      let e = self.failure(r, ask.what ?: "{ask.method} {ask.path}")?
       let wait = (e.fields["retry_after"] ?? "").to_int() ?? 0
       if wait > 0 and (r.code == 429 or r.code >= 500) {
         return retry.after(e, wait * 1_000)
@@ -301,18 +301,34 @@ type Cluster {
     r.successful() ? r : self.without_proofs(r)?
   }
 
+  // What proves who asks: the token, the password, and both names as a header has them.
+  private fn proofs(self) -> List[String]! {
+    let c = self.keeper.credentials(self.who)
+    let pair = base64.encode("{self.who.user}:{self.who.password}".to_bytes())
+    [c.token, self.who.password, self.who.user == "" ? "" : pair].filter(fn(p) => p.len() > 3)
+  }
+
   // A server, or a proxy on the way, can repeat what it was sent, and what a refusal
   // says goes to logs: the token and the password are taken out.
   private fn without_proofs(self, r: http.Response) -> http.Response! {
     var out = r
-    let c = self.keeper.credentials(self.who)
-    let pair = base64.encode("{self.who.user}:{self.who.password}".to_bytes())
-    for proof in [c.token, self.who.password, self.who.user == "" ? "" : pair] {
-      if proof.len() > 3 {
-        out.body = out.body.replace(proof, "[hidden]")
-      }
+    for proof in self.proofs()? {
+      out.body = out.body.replace(proof, "[hidden]")
     }
     out
+  }
+
+  // The failure for a refusal. JSON can write a secret in several ways (`"` as `\"` or
+  // \u0022), so it's looked for again in what a person will read.
+  private fn failure(self, r: http.Response, what: String) -> Error! {
+    var e = answers.failure(r, what)
+    for proof in self.proofs()? {
+      e.message = e.message.replace(proof, "[hidden]")
+      for name, value in e.fields {
+        e.fields[name] = value.replace(proof, "[hidden]")
+      }
+    }
+    e
   }
 
   /*
@@ -367,7 +383,7 @@ type Cluster {
       let r = self.once(Ask(path: "{ask.path}{query.len() == 0 ? "" : "?" + query.join("&")}", what: ask.what)) catch _ {
         http.text("")
       }
-      let full = answers.failure(r, ask.what)
+      let full = self.failure(r, ask.what) catch f { f }
       if not r.successful() and full.kind == e.kind {
         said = full
       }

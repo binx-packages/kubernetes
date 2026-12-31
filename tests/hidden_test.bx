@@ -43,3 +43,24 @@ fn test_a_page_that_repeats_it() -> ! {
   let said = why(c)
   assert(said.contains("<h1>No</h1> Bearer [hidden]"), said)
 }
+
+// JSON writes some characters in another way, and not every server in the same one: what
+// a person reads in the message has to be free of the secret, however it came.
+fn test_secrets_that_json_writes_differently() -> ! {
+  let secret = "p\"ss<w>&rd/é"
+  for form in ["p\\\"ss<w>&rd/é", "p\\\"ss\\u003cw\\u003e\\u0026rd/é", "p\\u0022ss<w>&rd\\/\\u00e9"] {
+    let c = helping.answering(fn(_req) => helping.refusal(403, "Forbidden", "you sent {form}!"))?.with_identity(Identity(user: "robot", password: secret))
+    assert_eq(why(c), "you sent [hidden]!")
+  }
+}
+
+// What's wrong with each field of a resource comes apart from the message.
+fn test_a_field_that_repeats_it() -> ! {
+  let secret = "p\"ssword"
+  let body = '{"kind":"Status","message":"no","code":422,"details":{"causes":[{"field":"spec","message":"not p\"ssword"}]}}'
+  let c = helping.answering(fn(_req) => helping.json(422, body))?.with_identity(Identity(user: "robot", password: secret))
+  match c.ask(Ask(path: "/a")) {
+    ok(_) -> panic("the server refused it")
+    err(e) -> assert_eq(e.fields["spec"] ?? "", "not [hidden]")
+  }
+}
