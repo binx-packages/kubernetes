@@ -5,6 +5,7 @@
   and each setting gives a changed copy.
 */
 
+import base64
 import calls.kind.{Kind}
 import cluster.answers
 import cluster.identity.{Identity, Keeper}
@@ -297,7 +298,21 @@ type Cluster {
     }
     let r = self.is_special() ? wire.send(q, ask.method, address, self.proxy, self.server_name) : q.send(ask.method, address)
     self.tell_warnings(r)
-    r
+    r.successful() ? r : self.without_proofs(r)?
+  }
+
+  // A server, or a proxy on the way, can repeat what it was sent, and what a refusal
+  // says goes to logs: the token and the password are taken out.
+  private fn without_proofs(self, r: http.Response) -> http.Response! {
+    var out = r
+    let c = self.keeper.credentials(self.who)
+    let pair = base64.encode("{self.who.user}:{self.who.password}".to_bytes())
+    for proof in [c.token, self.who.password, self.who.user == "" ? "" : pair] {
+      if proof.len() > 3 {
+        out.body = out.body.replace(proof, "[hidden]")
+      }
+    }
+    out
   }
 
   /*

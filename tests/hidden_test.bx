@@ -1,0 +1,45 @@
+// The token and the password stay out of every message, also when the server, or a proxy
+// on the way, repeats what it was sent: messages go to logs.
+
+import base64
+import cluster.cluster.{Ask, Cluster}
+import cluster.identity.{Identity}
+import http
+import shared
+import tests.helping
+
+let TOKEN = "the-very-secret-token"
+
+fn mirror(req: http.Request) -> http.Response {
+  helping.refusal(403, "Forbidden", "you sent {req.header("Authorization") ?? "nothing"}")
+}
+
+fn why(c: Cluster) -> String {
+  match c.ask(Ask(path: "/a")) {
+    ok(_) -> panic("the server refused it")
+    err(e) -> e.message
+  }
+}
+
+fn test_a_server_that_repeats_the_token() -> ! {
+  let heard: shared.Table[String, String] = shared.table()
+  let c = helping.answering(mirror)?.with_token(TOKEN).traced(fn(_names) => "span", fn(span, names) {
+    heard.put(span, names.join(" "))
+  })
+  assert_eq(why(c), "you sent Bearer [hidden]")
+  assert((heard.get("span") ?? "").contains("[hidden]"), heard.get("span") ?? "")
+}
+
+fn test_a_server_that_repeats_the_password() -> ! {
+  let c = helping.answering(mirror)?.with_identity(Identity(user: "robot", password: TOKEN))
+  let said = why(c)
+  assert_eq(said, "you sent Basic [hidden]")
+  assert(not said.contains(base64.encode("robot:{TOKEN}".to_bytes())), said)
+}
+
+// A proxy's page isn't Kubernetes' own answer, and its beginning is shown.
+fn test_a_page_that_repeats_it() -> ! {
+  let c = helping.answering(fn(req) => http.text("<h1>No</h1> {req.header("Authorization") ?? ""}").status(502))?.with_token(TOKEN).with_attempts(1)
+  let said = why(c)
+  assert(said.contains("<h1>No</h1> Bearer [hidden]"), said)
+}
