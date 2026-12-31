@@ -6,6 +6,6 @@
     "jsonvalue": "github.com/binx-packages/jsonvalue@0.1.0",
     "retry": "github.com/binx-packages/retry@0.1.0",
     "x509": "github.com/binx-packages/x509@0.2.2",
-    "yaml": "github.com/binx-packages/yaml@0.2.0"
+    "yaml": "github.com/binx-packages/yaml@0.2.1"
   }
 }
