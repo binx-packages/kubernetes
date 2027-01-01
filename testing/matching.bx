@@ -20,20 +20,20 @@ fn labels_match(v: jsonvalue.Value, selector: String) -> Bool {
 // "a in (b,c),d" is "a in (b,c)" and "d".
 private fn parts(selector: String) -> List[String] {
   var out: List[String] = []
-  var now = ""
   var inside = false
+  var from = 0
   for i in 0..selector.len() {
-    let c = selector.slice(i, i + 1)
-    if c == "," and not inside {
-      out.push(now.trim())
-      now = ""
+    let c = selector.byte(i)
+    if c == 44 and not inside {
+      out.push(selector.slice(from, i).trim())
+      from = i + 1
       continue
     }
-    inside = c == "(" or inside and c != ")"
-    now = now + c
+    inside = c == 40 or inside and c != 41
   }
-  if now.trim() != "" {
-    out.push(now.trim())
+  let last = selector.slice(from, selector.len()).trim()
+  if last != "" {
+    out.push(last)
   }
   out
 }

@@ -143,6 +143,12 @@ fn test_fields() {
   assert(matching.fields_match(v, "metadata.name=a,spec.n=5,status.phase!=Running"))
   assert(not matching.fields_match(v, "metadata.name=b"))
   assert(not matching.fields_match(v, "nonsense"))
+
+  // Cut by its commas, never in the middle of a letter.
+  for odd in ["é", "ville=Montréal", "ville in (Québec,Trois-Rivières),x", "é,é", ",é,"] {
+    assert(not matching.labels_match(v, odd), odd)
+    assert(not matching.fields_match(v, odd), odd)
+  }
 }
 
 fn test_joining_lists_by_name() {

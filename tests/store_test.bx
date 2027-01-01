@@ -153,8 +153,17 @@ fn test_a_store_that_cannot_start() -> ! {
   let got: Store[ConfigMap]! = there.cluster().config_maps().store()
   assert_eq(why(got), "configmaps is forbidden")
 
-  let slow: Store[ConfigMap]! = there.cluster().config_maps().store_with(Keeping(start_ms: 0))
-  assert_eq(why(slow), "the first list of configmaps took longer than 0 ms")
+  // With no time to wait, an answer that is there already is taken all the same: on a busy
+  // computer it may be. So it's asked until one comes too late.
+  var said = ""
+  for _ in 0..200 {
+    let slow: Store[ConfigMap]! = there.cluster().config_maps().store_with(Keeping(start_ms: 0))
+    said = why(slow)
+    if said != "configmaps is forbidden" {
+      break
+    }
+  }
+  assert_eq(said, "the first list of configmaps took longer than 0 ms")
 }
 
 fn test_a_store_of_what_has_no_namespace() -> ! {
