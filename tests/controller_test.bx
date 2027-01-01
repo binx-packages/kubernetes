@@ -245,10 +245,7 @@ fn runs(c: Cluster, heard: Channel[String]) {
     heard.send(m.metadata.name)
     controller.Done
   }).run()
-  heard.send(match ended {
-    ok -> "ended"
-    err(e) -> e.message
-  })
+  heard.send(why_not(ended))
 }
 
 fn test_running_until_it_is_stopped() -> ! {
@@ -257,6 +254,8 @@ fn test_running_until_it_is_stopped() -> ! {
   let heard: Channel[String] = channel()
   let p = spawn runs(there.cluster(), heard)
   assert_eq(hears(heard), "a")
+  // It has started, and waits for its workers.
+  time.sleep(300)
   p.stop()
   let _ = p.wait()
   time.sleep(50)
@@ -266,6 +265,43 @@ fn test_running_until_it_is_stopped() -> ! {
   there.fail(403, "Forbidden", "no", 1, 0)
   runs(there.cluster(), heard)
   assert_eq(hears(heard), "no")
+}
+
+fn why_not(ended: !) -> String {
+  match ended {
+    ok -> "ended"
+    err(e) -> e.message
+  }
+}
+
+// Its first worker stops it, while the others still have to begin. The work fails, so
+// it's tried again for as long as a worker is left.
+fn hasty(c: Cluster, heard: Channel[String]) {
+  let me = process.current()
+  let ended: ! = controller(c.config_maps(), fn(m: ConfigMap) -> Next! {
+    me.stop()
+    heard.send(m.metadata.name)
+    Unavailable("again")
+  }).with(Settings(workers: 3_000, first_pause_ms: 5, longest_pause_ms: 20)).run()
+  heard.send(why_not(ended))
+}
+
+fn test_stopped_while_it_starts() -> ! {
+  let there = pretend.pretend()
+  let maps = there.cluster().config_maps()
+  let _ = maps.create(map("a"))
+  let heard: Channel[String] = channel(1_000)
+  let p = spawn hasty(there.cluster(), heard)
+  assert_eq(hears(heard), "a")
+  let _ = p.wait()
+  // What was under way may still tell; then nobody works for it any more.
+  time.sleep(200)
+  for _ in 0..1_000 {
+    if silent(heard, 0) {
+      break
+    }
+  }
+  assert(silent(heard, 300))
 }
 
 fn test_the_old_owner_and_the_new_one_count_once_each() {

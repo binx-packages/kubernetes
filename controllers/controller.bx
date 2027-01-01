@@ -213,15 +213,11 @@ type Controller[T] {
       stops.push(stop)
     }
 
-    var workers: List[Process] = []
-    for _ in 0..s.workers {
-      workers.push(spawn worker(self, store, q))
-    }
-    let clock = spawn all_again(store, q, s.again_every_ms)
-    let guard = shared.number(0)
-    let r = Running(store, q, workers, clock, stops, guard)
-    spawn stop_with(process.current(), r)
-    r
+    // Who watches this process starts the workers: then none is left when this process
+    // is stopped while they start.
+    let ready: Channel[Running[T]] = channel(1)
+    spawn stop_with(process.current(), self, store, q, stops, ready)
+    ready.receive() ?? panic("a controller that didn't start")
   }
 
   // ---------------------------------------------------------------- one resource
@@ -391,7 +387,16 @@ type Running[T] {
   }
 }
 
-private fn stop_with[T](owner: Process, r: Running[T]) {
+// Starts the workers, and stops them all when `owner` ends, whenever that is.
+private fn stop_with[T](owner: Process, c: Controller[T], store: Store[T], q: Queue, stops: List[fn()], ready: Channel[Running[T]]) {
+  let s = c.settings
+  var workers: List[Process] = []
+  for _ in 0..s.workers {
+    workers.push(spawn worker(c, store, q))
+  }
+  let clock = spawn all_again(store, q, s.again_every_ms)
+  let r = Running(store, q, workers, clock, stops, shared.number(0))
+  ready.send(r)
   let _ = owner.wait()
   r.stop()
 }
